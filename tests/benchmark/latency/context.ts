@@ -13,7 +13,9 @@
  *
  * **Side effects:** unlike the token-cost harness (`InMemoryAdapter`,
  * no IO), this context drives real OmniFocus via `osascript`. Workflows
- * create real entities. See `README.md` for the cleanup caveat.
+ * create real entities, so the adapter is wrapped in
+ * {@link guardFixtureWrites}: everything created carries the `mcp-fixture`
+ * prefix the cleanup sweep deletes. See `README.md` § "Side effects".
  */
 
 import { JxaTransport } from "../../../src/adapter/jxa/JxaTransport.js";
@@ -36,6 +38,7 @@ import { SearchService } from "../../../src/services/searchService.js";
 import { TagService } from "../../../src/services/tagService.js";
 import { TaskService } from "../../../src/services/taskService.js";
 import type { BenchToolContext } from "../token-cost/runBench.js";
+import { guardFixtureWrites } from "./fixtureGuard.js";
 
 function makeMeta(partial: Partial<ResponseMeta> = {}): ResponseMeta {
   return {
@@ -63,11 +66,19 @@ function buildRealAdapter(): OmniFocusAdapter {
 
 /**
  * Build a {@link BenchToolContext} ready to drive any token-cost workflow
- * through the real transport chain. Each call returns fresh instances so
- * worker processes never share state.
+ * through the real transport chain, behind the fixture guard. Each call
+ * returns fresh instances so worker processes never share state.
  */
 export function createLatencyBenchContext(): BenchToolContext {
-  const adapter = buildRealAdapter();
+  return createBenchServices(guardFixtureWrites(buildRealAdapter()));
+}
+
+/**
+ * Wire the services every workflow needs around `adapter`. Split from
+ * {@link createLatencyBenchContext} so `fixtureGuard.test.ts` can run the
+ * same wiring over an in-memory adapter.
+ */
+export function createBenchServices(adapter: OmniFocusAdapter): BenchToolContext {
   const config = parseConfig();
   const cache = new OmniFocusLruCache({
     capacity: config.OMNIFOCUS_CACHE_CAPACITY,
