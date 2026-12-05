@@ -49,7 +49,9 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     # Same runner and OmniFocus as the integration suite.
     runs-on: [self-hosted, macos-omnifocus]
-    timeout-minutes: 30
+    # Calls against the runner's live database can take minutes each (see the
+    # transport timeouts below); 45 leaves room for four workflows plus sweeps.
+    timeout-minutes: 45
     name: latency bench
     steps:
       - uses: actions/checkout@v7
@@ -70,6 +72,14 @@ jobs:
 
       - name: Run latency benchmark
         id: bench
+        env:
+          # The bench measures how long calls take; it does not enforce the
+          # server's 30s / 45s transport timeouts. On the runner's live
+          # database some calls (tag_create, task_batch_create, task_search
+          # scope=all) exceeded those defaults, which turned the measurement
+          # into a crash (#1143). A call still over 3 minutes is a hang.
+          OMNIFOCUS_JXA_TIMEOUT_MS: "180000"
+          OMNIFOCUS_OMNIJS_TIMEOUT_MS: "180000"
         run: |
           set +e
           pnpm bench:latency --snapshot-out "$RUNNER_TEMP/latency-snapshot.json" 2>&1 | tee "$RUNNER_TEMP/latency-bench.log"
