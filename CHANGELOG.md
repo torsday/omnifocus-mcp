@@ -5,6 +5,19 @@ All notable changes to `@torsday/omnifocus-mcp` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). See [ADR-0011](./docs/adr/0011-versioning-and-stability.md) for the explicit definition of breaking vs additive changes in this project.
 
 
+## [2.0.3](https://github.com/torsday/omnifocus-mcp/compare/v2.0.2...v2.0.3) (2026-12-05)
+
+
+### Fixed
+
+* **jxa:** derive task availability from defer, project and blocked state ([#1141](https://github.com/torsday/omnifocus-mcp/issues/1141)) ([cfb5a40](https://github.com/torsday/omnifocus-mcp/commit/cfb5a407ce3a0f5565dc6a166a2813b0a943c65d)), closes [#1133](https://github.com/torsday/omnifocus-mcp/issues/1133)
+* **omnijs:** treat Next, DueSoon and Overdue as available on create ([#1147](https://github.com/torsday/omnifocus-mcp/issues/1147)) ([29b1073](https://github.com/torsday/omnifocus-mcp/commit/29b10736b965e54ff435fce34cf487e0cab9a023)), closes [#1144](https://github.com/torsday/omnifocus-mcp/issues/1144)
+
+
+### Performance
+
+* **jxa:** cache project status per run and skip availability when not requested ([#1148](https://github.com/torsday/omnifocus-mcp/issues/1148)) ([69f7f47](https://github.com/torsday/omnifocus-mcp/commit/69f7f470aba1cf077722a1ef79ddad055fb1828e)), closes [#1142](https://github.com/torsday/omnifocus-mcp/issues/1142)
+
 ## [2.0.2](https://github.com/torsday/omnifocus-mcp/compare/v2.0.1...v2.0.2) (2026-06-10)
 
 **Summary** — A large correctness patch (~70 fixes), no new API. The dominant theme is **date & time handling**: date filters, review-due windows, agenda and retrospective bounds, and bare-date parsing now compare instants and honour the local calendar day instead of mixing UTC components with ISO-string comparisons. **Cache invalidation** is tightened so cross-entity mutations (tags ↔ projects, subtask ↔ parent, convert-to-project) and `limit`-scoped list reads no longer serve stale pages. **TaskPaper/OPML** import-export round-trips faithfully — native `@done`/`@dropped` forms, note lines, and OPML attribute escaping. The **OmniJS** read/write path reaches parity with JXA (repetition parsing, task status, completed-by-children, convert-to-project, forecast tag, perspective restore), and the **persistent transport** gains UTF-8-safe framing, typed `OF_UNSUPPORTED` / JXA error-number surfacing, and cleaner restart handling. **Webhooks**, server-health reads (`doctor`, `internal_status`), recurrence-grammar parsing, and a `changes_since` watermark fix round it out. No API, schema, or wire-format changes — a safe drop-in upgrade from v2.0.1.
