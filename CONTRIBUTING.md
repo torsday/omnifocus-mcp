@@ -89,7 +89,7 @@ if (!parsed.success) {
 | Contract, chaos, scripts | `tests/contract/`, `tests/chaos/`, `tests/scripts/` | `pnpm test`, CI on every PR |
 | **Live** (real OmniFocus, `osascript`, EventKit) | **`tests/integration/` only** | `pnpm test:integration` with `OMNIFOCUS_INTEGRATION=1`, CI on the `macos-omnifocus` runner |
 
-CI's integration job runs `vitest run tests/integration`, so a live test anywhere else is never run: its env gate skips it under `pnpm test` and the collector never sees it under `pnpm test:integration`. It passes review while testing nothing (#1141, #1145). `pnpm lint` fails on any `*.integration.test.ts` outside `tests/integration/` (`scripts/verify-integration-tests-collected.ts`, which reads the collector roots from the `test:integration` script).
+CI's integration job runs `vitest run tests/integration --no-file-parallelism` (one file at a time: OmniFocus serializes Apple Events, and parallel files time each other out), so a live test anywhere else is never run: its env gate skips it under `pnpm test` and the collector never sees it under `pnpm test:integration`. It passes review while testing nothing (#1141, #1145). `pnpm lint` fails on any `*.integration.test.ts` outside `tests/integration/` (`scripts/verify-integration-tests-collected.ts`, which reads the collector roots from the `test:integration` script).
 
 A live test runs against the live database on the runner, so it must:
 
