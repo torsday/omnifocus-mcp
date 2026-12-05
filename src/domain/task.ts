@@ -113,6 +113,13 @@ export interface Task {
   dropped: boolean;
   droppedAt: IsoDateString | null;
   available: boolean;
+  /**
+   * Present and `true` only when the JXA transport could not read a property
+   * it needs to decide availability (an accessor threw). `available` is then
+   * `false` as a fail-closed default, not a finding that the task is not
+   * actionable. Omitted otherwise. See `src/scripts/jxa/_helpers/build_task.js`.
+   */
+  availabilityUnknown?: boolean;
   blocked: boolean;
 
   sequential: boolean;
@@ -209,6 +216,7 @@ export const TASK_FIELD_NAMES = [
   "dropped",
   "droppedAt",
   "available",
+  "availabilityUnknown",
   "blocked",
   "sequential",
   "completedByChildren",
@@ -245,6 +253,7 @@ export const TaskSchema: z.ZodType<Task> = z.object({
   dropped: z.boolean(),
   droppedAt: isoDateString().nullable(),
   available: z.boolean(),
+  availabilityUnknown: z.boolean().optional(),
   blocked: z.boolean(),
 
   sequential: z.boolean(),

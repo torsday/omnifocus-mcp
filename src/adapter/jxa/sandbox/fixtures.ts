@@ -133,7 +133,12 @@ export interface FakeTaskOverrides {
   dropped?: () => boolean;
   completed?: () => boolean;
   flagged?: () => boolean;
+  // Availability inputs (#1133). The effective* defaults mirror the task's
+  // own completed / dropped / deferDate, i.e. a task with no parent state to
+  // inherit; override them to model an ancestor's state.
+  effectivelyCompleted?: () => boolean;
   effectivelyDropped?: () => boolean;
+  effectiveDeferDate?: () => Date | null;
   blocked?: () => boolean;
   numberOfTasks?: () => number;
   estimatedMinutes?: () => number | null;
@@ -149,9 +154,6 @@ export interface FakeTaskOverrides {
   availabilityStatus?: () => string;
   deferDateFloating?: () => boolean;
   dueDateFloating?: () => boolean;
-  // build_task.js with `effectiveAvailability: true` calls this; the
-  // forecast and search scripts both pass that option.
-  effectivelyAvailable?: () => boolean;
   // attachment_list reads this on tasks; default empty array, override
   // with [fakeAttachment(...)] in tests that exercise attachments.
   fileAttachments?: () => unknown[];
@@ -175,7 +177,10 @@ export function fakeTask(
   const attachmentsArr: unknown[] = [];
   const task: Record<string, unknown> = {
     id,
-    containingProject: overrides.containingProject ?? throwing(),
+    // Default: no project (live OF returns missing value for inbox tasks).
+    // Pass `throwing()` to model a failed read, or a fakeProject() to place
+    // the task in a project.
+    containingProject: overrides.containingProject ?? fn(null),
     parentTask: overrides.parentTask ?? throwing(),
     tags: overrides.tags ?? fn([]),
     tasks: childTasks,
@@ -187,9 +192,14 @@ export function fakeTask(
     availabilityStatus: overrides.availabilityStatus ?? fn("available"),
     deferDateFloating: overrides.deferDateFloating ?? fn(false),
     dueDateFloating: overrides.dueDateFloating ?? fn(false),
-    effectivelyAvailable: overrides.effectivelyAvailable ?? fn(true),
+    // No `available` / `effectivelyAvailable`: OF 4.x's JXA task has
+    // neither (#1133), so a script that calls them must throw here too.
     blocked: overrides.blocked ?? fn(false),
-    effectivelyDropped: overrides.effectivelyDropped ?? fn(false),
+    effectivelyCompleted:
+      overrides.effectivelyCompleted ?? (() => (task.completed as () => boolean)()),
+    effectivelyDropped: overrides.effectivelyDropped ?? (() => (task.dropped as () => boolean)()),
+    effectiveDeferDate:
+      overrides.effectiveDeferDate ?? (() => (task.deferDate as () => Date | null)()),
     numberOfTasks: overrides.numberOfTasks ?? fn(0),
     // attachment_add.js pushes new attachments onto `task.fileAttachments`.
     // Honour custom callable overrides verbatim — only the default path

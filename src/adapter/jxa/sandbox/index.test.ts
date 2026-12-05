@@ -974,6 +974,228 @@ describe("JXA sandbox — task_get", () => {
 // tag_get_many.js
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// build_task.js availability (#1133) — exercised through task_get.js, with
+// task_search.js / forecast_get.js checks that they share the one rule.
+// ---------------------------------------------------------------------------
+
+describe("JXA sandbox — task availability (#1133)", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const future = () => new Date(Date.now() + DAY_MS);
+  const past = () => new Date(Date.now() - DAY_MS);
+
+  type Availability = { available: boolean; availabilityUnknown?: boolean | undefined };
+
+  function availabilityOf(task: ReturnType<typeof fakeTask>): Availability {
+    const result = runJxaScriptInSandbox<{ task: Availability }>(
+      taskGetScript,
+      { id: "task_av" },
+      { tasks: [task] },
+    );
+    return {
+      available: result.task.available,
+      availabilityUnknown: result.task.availabilityUnknown,
+    };
+  }
+
+  function taskIn(
+    project: ReturnType<typeof fakeProject>,
+    overrides: Parameters<typeof fakeTask>[0] = {},
+  ) {
+    return fakeTask({ id: () => "task_av", containingProject: () => project, ...overrides });
+  }
+
+  // Kept from pgerhardt's #1134: the regression the bug report describes.
+  it("reports an actionable task as available", () => {
+    const result = runJxaScriptInSandbox<{ task: Availability }>(
+      taskGetScript,
+      { id: "task_available" },
+      { tasks: [fakeTask({ id: () => "task_available" })] },
+    );
+    expect(result.task.available).toBe(true);
+    expect(result.task.availabilityUnknown).toBeUndefined();
+  });
+
+  it("reports an actionable task in an active project as available", () => {
+    expect(availabilityOf(taskIn(fakeProject({ effectiveStatus: () => "active status" })))).toEqual(
+      { available: true, availabilityUnknown: undefined },
+    );
+  });
+
+  it("reports an inbox task with no project as available", () => {
+    const t = fakeTask({ id: () => "task_av", inInbox: () => true, containingProject: () => null });
+    expect(availabilityOf(t)).toEqual({ available: true, availabilityUnknown: undefined });
+  });
+
+  it("reports a deferred inbox task as unavailable", () => {
+    const t = fakeTask({ id: () => "task_av", inInbox: () => true, deferDate: future });
+    expect(availabilityOf(t).available).toBe(false);
+  });
+
+  it("reports a blocked task as unavailable", () => {
+    const t = fakeTask({ id: () => "task_av", blocked: () => true });
+    expect(availabilityOf(t)).toEqual({ available: false, availabilityUnknown: undefined });
+  });
+
+  it("reports a task deferred into the future as unavailable", () => {
+    const t = fakeTask({ id: () => "task_av", deferDate: future });
+    expect(availabilityOf(t)).toEqual({ available: false, availabilityUnknown: undefined });
+  });
+
+  it("reports a task whose defer date has passed as available", () => {
+    const t = fakeTask({ id: () => "task_av", deferDate: past });
+    expect(availabilityOf(t).available).toBe(true);
+  });
+
+  it("honours an inherited defer date (effectiveDeferDate) over the task's own", () => {
+    const t = fakeTask({ id: () => "task_av", deferDate: () => null, effectiveDeferDate: future });
+    expect(availabilityOf(t).available).toBe(false);
+  });
+
+  it.each([["on hold status"], ["on hold"]])(
+    "reports a task in an on-hold project (%s) as unavailable",
+    (status) => {
+      const t = taskIn(fakeProject({ status: () => status, effectiveStatus: () => status }));
+      expect(availabilityOf(t)).toEqual({ available: false, availabilityUnknown: undefined });
+    },
+  );
+
+  it.each([["dropped status"], ["done status"]])(
+    "reports a task in a %s project as unavailable",
+    (status) => {
+      const t = taskIn(fakeProject({ status: () => status, effectiveStatus: () => status }));
+      expect(availabilityOf(t)).toEqual({ available: false, availabilityUnknown: undefined });
+    },
+  );
+
+  it("reports a task in an active project inside a dropped folder as unavailable", () => {
+    // OF reports the folder's drop through the project's effectiveStatus.
+    const p = fakeProject({
+      status: () => "active status",
+      effectiveStatus: () => "dropped status",
+    });
+    expect(availabilityOf(taskIn(p)).available).toBe(false);
+  });
+
+  it("reports a completed task as unavailable", () => {
+    const t = fakeTask({ id: () => "task_av", completed: () => true });
+    expect(availabilityOf(t).available).toBe(false);
+  });
+
+  it("reports a dropped task as unavailable", () => {
+    const t = fakeTask({ id: () => "task_av", dropped: () => true });
+    expect(availabilityOf(t).available).toBe(false);
+  });
+
+  it("reports a task under a completed or dropped parent as unavailable", () => {
+    const underCompleted = fakeTask({ id: () => "task_av", effectivelyCompleted: () => true });
+    const underDropped = fakeTask({ id: () => "task_av", effectivelyDropped: () => true });
+    expect(availabilityOf(underCompleted).available).toBe(false);
+    expect(availabilityOf(underDropped).available).toBe(false);
+  });
+
+  describe("an accessor that throws fails closed and is flagged", () => {
+    const UNKNOWN = { available: false, availabilityUnknown: true };
+
+    it.each([
+      ["blocked", { blocked: throwing("Can't convert types.") }],
+      ["effectivelyCompleted", { effectivelyCompleted: throwing("Can't convert types.") }],
+      ["effectivelyDropped", { effectivelyDropped: throwing("Can't convert types.") }],
+      ["effectiveDeferDate", { effectiveDeferDate: throwing("Can't convert types.") }],
+      ["containingProject (not in inbox)", { containingProject: throwing(), inInbox: () => false }],
+    ])("%s", (_name, overrides) => {
+      const t = fakeTask({ id: () => "task_av", ...overrides });
+      expect(availabilityOf(t)).toEqual(UNKNOWN);
+    });
+
+    it("project effectiveStatus throws and status() is active (folder state unknown)", () => {
+      const p = fakeProject({ effectiveStatus: throwing(), status: () => "active status" });
+      expect(availabilityOf(taskIn(p))).toEqual(UNKNOWN);
+    });
+
+    it("project effectiveStatus and status() both throw", () => {
+      const p = fakeProject({ effectiveStatus: throwing(), status: throwing() });
+      expect(availabilityOf(taskIn(p))).toEqual(UNKNOWN);
+    });
+
+    it("project status is unrecognised", () => {
+      const p = fakeProject({ effectiveStatus: () => "pending status" });
+      expect(availabilityOf(taskIn(p))).toEqual(UNKNOWN);
+    });
+  });
+
+  describe("a fallback read that proves unavailability is not flagged", () => {
+    it("effectiveDeferDate throws but the task's own defer date is in the future", () => {
+      const t = fakeTask({
+        id: () => "task_av",
+        effectiveDeferDate: throwing(),
+        deferDate: future,
+      });
+      expect(availabilityOf(t)).toEqual({ available: false, availabilityUnknown: undefined });
+    });
+
+    it("project effectiveStatus throws but status() is on hold", () => {
+      const p = fakeProject({ effectiveStatus: throwing(), status: () => "on hold status" });
+      expect(availabilityOf(taskIn(p))).toEqual({
+        available: false,
+        availabilityUnknown: undefined,
+      });
+    });
+
+    it("an accessor throws but another leg proves the task blocked", () => {
+      const t = fakeTask({
+        id: () => "task_av",
+        effectiveDeferDate: throwing(),
+        blocked: () => true,
+      });
+      expect(availabilityOf(t)).toEqual({ available: false, availabilityUnknown: undefined });
+    });
+
+    it("containingProject throws but the task is in the inbox", () => {
+      const t = fakeTask({
+        id: () => "task_av",
+        containingProject: throwing(),
+        inInbox: () => true,
+      });
+      expect(availabilityOf(t)).toEqual({ available: true, availabilityUnknown: undefined });
+    });
+  });
+
+  it("task_search applies the same rule (no separate 'effective' semantic)", () => {
+    const onHold = fakeProject({ effectiveStatus: () => "on hold status" });
+    const ready = fakeTask({ id: () => "task_ready", name: () => "ready" });
+    const parked = fakeTask({
+      id: () => "task_parked",
+      name: () => "parked",
+      containingProject: () => onHold,
+    });
+    const result = runJxaScriptInSandbox<{ tasks: { id: string; available: boolean }[] }>(
+      taskSearchScript,
+      {},
+      { tasks: [ready, parked] },
+    );
+    const byId = Object.fromEntries(result.tasks.map((t) => [t.id, t.available]));
+    expect(byId).toEqual({ task_ready: true, task_parked: false });
+  });
+
+  it("forecast_get applies the same rule", () => {
+    const flaggedReady = fakeTask({ id: () => "task_flag_ready", flagged: () => true });
+    const flaggedDeferred = fakeTask({
+      id: () => "task_flag_deferred",
+      flagged: () => true,
+      deferDate: future,
+    });
+    const now = new Date();
+    const result = runJxaScriptInSandbox<{ flagged: { id: string; available: boolean }[] }>(
+      forecastGetScript,
+      { from: new Date(now.getTime() - DAY_MS).toISOString(), to: now.toISOString() },
+      { tasks: [flaggedReady, flaggedDeferred] },
+    );
+    const byId = Object.fromEntries(result.flagged.map((t) => [t.id, t.available]));
+    expect(byId).toEqual({ task_flag_ready: true, task_flag_deferred: false });
+  });
+});
+
 describe("JXA sandbox — tag_get_many", () => {
   it("returns tags in the order requested with nulls for missing ids", () => {
     const a = fakeTag({ id: () => "tag_a", name: () => "A" });

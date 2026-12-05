@@ -21,7 +21,7 @@ Use these terms precisely in tool descriptions, error messages, and docs.
 | **Review**                 | The Project Review feature: each project has `reviewInterval` and `nextReview`. "Review" means marking them as reviewed. | Distinct from PR-style code review; OF-specific.                                              |
 | **Defer date**             | The date before which a task is _not_ available.                                                                         | Aka "start date" in other GTD tools.                                                          |
 | **Due date**               | The deadline. Color-changes to orange/red as it approaches/passes.                                                        | Not the same as defer date.                                                                   |
-| **Available**              | A task that has no incomplete predecessors, no future defer date, and is not blocked.                                     | `task_list({ available: true })` is a common daily-review filter.                             |
+| **Available**              | A task that is not blocked, not completed or dropped (itself or any parent), has no future defer date (own or inherited), and whose project, if any, is active. | `task_list({ available: true })` is a common daily-review filter. Inbox tasks have no project. |
 | **Blocked**                | A task in a sequential parent with an earlier incomplete sibling.                                                         | Derived property; not directly stored.                                                        |
 | **Flagged**                | A boolean flag (star icon) marking a task as important.                                                                   | Orthogonal to priority; there is no numeric priority in OF.                                   |
 | **Dropped**                | A task or project explicitly abandoned (still in DB, but not actionable).                                                | Distinct from **completed** (done) and **deleted** (gone). We surface both `drop` and `delete`. |
@@ -81,6 +81,7 @@ interface Task {
   dropped: boolean;
   droppedAt: string | null;
   available: boolean;             // derived; present on read, ignored on write
+  availabilityUnknown?: true;     // JXA only: a needed property could not be read, so available is a fail-closed false
   blocked: boolean;               // derived; present on read, ignored on write
 
   // Action-group behavior

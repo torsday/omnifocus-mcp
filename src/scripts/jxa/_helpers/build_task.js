@@ -19,19 +19,14 @@
  *   - #498 — `creationDate()` and `modificationDate()` may be truthy
  *     functions even on tasks where invocation throws "Can't get object."
  *     The call must be guarded, not just the property reference.
+ *   - #1133 — `available` is derived by `deriveAvailability` below; OF 4.x
+ *     has no `available()` / `effectivelyAvailable()` accessor.
  *
  * @param {object} task — JXA Task specifier
- * @param {object} [options]
- * @param {boolean} [options.effectiveAvailability=false] — when true, use
- *   `task.effectivelyAvailable()` (accounts for parent state, defer dates,
- *   sequential blocks) instead of `task.available()`. The forecast and
- *   search consumers want this; the rest want raw availability.
  * @returns {object} canonical Task shape per `src/domain/task.ts`
  */
 // biome-ignore lint/correctness/noUnusedVariables: inlined into JXA consumers via @inline directive (ADR-0020).
-function buildTask(task, options) {
-  options = options || {};
-
+function buildTask(task) {
   // OmniFocus 4.x note (#673): on a real Project specifier returned by
   // `task.containingProject()`, calling `.class()` throws "Can't convert
   // types". Only the document responds to `.class()` successfully. So:
@@ -41,6 +36,10 @@ function buildTask(task, options) {
   // and the outer try/catch swallowed the whole block, leaving projectId
   // null even when the task was correctly assigned to a project.
   let projectId = null;
+  // Kept for deriveAvailability: the project specifier (null when the task
+  // has none) and whether `containingProject()` itself threw.
+  let project = null;
+  let projectReadFailed = false;
   try {
     const cp = task.containingProject();
     if (cp) {
@@ -50,10 +49,15 @@ function buildTask(task, options) {
       } catch (_classErr) {
         /* OF 4.x: real projects throw here — leave isDocument false */
       }
-      if (!isDocument) projectId = cp.id();
+      if (!isDocument) {
+        project = cp;
+        projectId = cp.id();
+      }
     }
   } catch (_e) {
-    /* OF 4.x: property access may not exist on all object types — default used */
+    // Leave projectId null (the #673 contract), but remember the read failed
+    // so availability doesn't mistake "unknown project" for "no project".
+    if (project === null) projectReadFailed = true;
   }
 
   let parentId = null;
@@ -158,25 +162,24 @@ function buildTask(task, options) {
     /* OF 4.x: property access may not exist on all object types — default used */
   }
 
-  let available = false;
-  try {
-    if (options.effectiveAvailability) {
-      // task_search, forecast_get: "actionable right now" semantic —
-      // accounts for parent state, defer dates, sequential blocks.
-      available = task.effectivelyAvailable ? task.effectivelyAvailable() : false;
-    } else {
-      available = task.available();
-    }
-  } catch (_e) {
-    /* OF 4.x: property access may not exist on all object types — default used */
-  }
-
   let blocked = false;
+  let blockedReadFailed = false;
   try {
     blocked = task.blocked();
   } catch (_e) {
-    /* OF 4.x: property access may not exist on all object types — default used */
+    // `blocked` stays false on the wire, but availability treats it as unknown.
+    blockedReadFailed = true;
   }
+
+  const availability = deriveAvailability(task, {
+    completed: completed,
+    dropped: dropped,
+    blocked: blocked,
+    blockedReadFailed: blockedReadFailed,
+    deferDate: deferDate,
+    project: project,
+    projectReadFailed: projectReadFailed,
+  });
 
   // Guard against "Can't get object." thrown when invoking these — see #498.
   // JXA reports creationDate/modificationDate as truthy functions even on
@@ -196,7 +199,7 @@ function buildTask(task, options) {
     modifiedAt = new Date().toISOString();
   }
 
-  return {
+  const built = {
     id: task.id(),
     name: task.name(),
     note: note,
@@ -212,7 +215,7 @@ function buildTask(task, options) {
     completedAt: completedAt,
     dropped: dropped,
     droppedAt: null,
-    available: available,
+    available: availability.available,
     blocked: blocked,
     sequential: sequential,
     completedByChildren: completedByChildren,
@@ -220,6 +223,120 @@ function buildTask(task, options) {
     createdAt: createdAt,
     modifiedAt: modifiedAt,
   };
+  // Present only when true, so the common case costs no wire bytes.
+  if (availability.unknown) built.availabilityUnknown = true;
+  return built;
+}
+
+// Availability (#1133). OmniFocus 4's JXA `task` class declares no
+// `available` or `effectively available` property (see vendor/OmniFocus.sdef
+// and the generated _types/omnifocus.d.ts), so `task.available()` and
+// `task.effectivelyAvailable()` throw "Can't convert types." The old code
+// swallowed that and reported every task as unavailable. Derive it instead
+// from sdef-declared properties, following OmniFocus's own "Available"
+// semantics (the OmniJS transport reads OF's computed `taskStatus`):
+//
+//   available = not blocked
+//             && not effectively completed / dropped (task or any ancestor)
+//             && effective defer date (own or inherited) is unset or not after now
+//             && the containing project, if any, has effective status "active"
+//                (not on hold, done or dropped; a dropped folder makes its
+//                projects' effective status "dropped", verified live on OF
+//                4.8.8 — see review_list_due.js)
+//
+// An inbox task has no containing project (sdef: "missing value"), so the
+// project leg doesn't apply to it.
+//
+// Not covered: on-hold tags. OF can treat a task whose tag is on hold as
+// unavailable, but the sdef declares no tag status (it is a runtime extra,
+// see sdef-overrides.d.ts) and the multi-tag rule is unverified here, so a
+// task held only by an on-hold tag still reads available unless `blocked()`
+// already reflects it.
+//
+// One rule serves every consumer. The removed `effectiveAvailability`
+// option used to switch between `available()` and `effectivelyAvailable()`;
+// neither exists, and a "raw" availability that ignores an on-hold project
+// or an inherited defer date would contradict OmniFocus's UI and the OmniJS
+// transport, so there is nothing meaningful left to switch between.
+//
+// Failure policy: a read that throws must never turn into a confident
+// answer. Each leg either proves the task unavailable (return false now), or
+// passes, or can't be read. If no leg proves the task unavailable but one
+// couldn't be read, the result is `available: false` with
+// `availabilityUnknown: true`. A fallback read is used only in the direction
+// it can prove:
+//   - `blocked()` throws → unknown. Nothing else reports sequential blocking.
+//   - `effectivelyCompleted()` / `effectivelyDropped()` throw → the task's own
+//     `completed` / `dropped` (checked first) can prove "unavailable" but
+//     can't rule out a completed or dropped parent → unknown.
+//   - `effectiveDeferDate()` throws → own `deferDate` in the future proves
+//     "unavailable"; otherwise an inherited defer can't be ruled out → unknown.
+//   - `containingProject()` throws → `inInbox()` true means there is no
+//     project to check; anything else → unknown.
+//   - project `effectiveStatus()` throws → `status()` other than active proves
+//     "unavailable"; "active" can't rule out a dropped folder → unknown.
+//     An unrecognised status string → unknown.
+function deriveAvailability(task, own) {
+  if (own.completed || own.dropped) return { available: false, unknown: false };
+
+  // `blocked()` was already read by buildTask; reuse it to save an Apple Event.
+  if (own.blocked) return { available: false, unknown: false };
+  let unknown = own.blockedReadFailed === true;
+  const now = Date.now();
+
+  try {
+    if (task.effectivelyCompleted()) return { available: false, unknown: false };
+  } catch (_e) {
+    unknown = true;
+  }
+
+  try {
+    if (task.effectivelyDropped()) return { available: false, unknown: false };
+  } catch (_e) {
+    unknown = true;
+  }
+
+  try {
+    const edd = task.effectiveDeferDate();
+    if (edd && edd.getTime() > now) return { available: false, unknown: false };
+  } catch (_e) {
+    if (own.deferDate && Date.parse(own.deferDate) > now) {
+      return { available: false, unknown: false };
+    }
+    unknown = true;
+  }
+
+  if (own.project) {
+    let raw = null;
+    let fromEffective = true;
+    try {
+      raw = own.project.effectiveStatus();
+    } catch (_e) {
+      fromEffective = false;
+      try {
+        raw = own.project.status();
+      } catch (_e2) {
+        raw = null;
+      }
+    }
+    // OF 4.8.8 returns "active status" / "on hold status" / "done status" /
+    // "dropped status"; older builds (and the sandbox) omit the suffix.
+    const status = typeof raw === "string" ? raw.replace(/ status$/, "") : null;
+    if (status === "on hold" || status === "done" || status === "dropped") {
+      return { available: false, unknown: false };
+    }
+    if (status !== "active" || !fromEffective) unknown = true;
+  } else if (own.projectReadFailed) {
+    let inbox = false;
+    try {
+      inbox = task.inInbox() === true;
+    } catch (_e) {
+      inbox = false;
+    }
+    if (!inbox) unknown = true;
+  }
+
+  return { available: !unknown, unknown: unknown };
 }
 
 // OmniFocus 4.x note (#1071): the JXA RepetitionRule specifier does NOT expose

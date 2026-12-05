@@ -47,7 +47,7 @@ Adopt a `// @inline <relative-path>` directive expanded by `scriptInlinerPlugin`
 
 - Helpers contain only function declarations (`function buildTask(task) { ... }`), not assignments.
 - Helpers may declare local utility functions inside themselves but must not collide with any name a consumer script defines at the same scope.
-- Helpers parameterize behavior via options arguments rather than splitting into variants. Example: `buildTask(task, { effectiveAvailability: true })` for forecast/search consumers that want `task.effectivelyAvailable()` instead of `task.available()`. This preserves a single canonical helper while supporting per-consumer semantic differences.
+- Helpers parameterize behavior via options arguments rather than splitting into variants. Example: `buildTask(task, { effectiveAvailability: true })` for forecast/search consumers that want `task.effectivelyAvailable()` instead of `task.available()`. This preserves a single canonical helper while supporting per-consumer semantic differences. _(Update, #1133: OF 4.x exposes neither `available()` nor `effectivelyAvailable()` on a JXA task, so `buildTask` now derives one availability rule from defer, project and blocked state and the option was removed. The options-argument pattern itself stands.)_
 
 **Consumer-design rules:**
 

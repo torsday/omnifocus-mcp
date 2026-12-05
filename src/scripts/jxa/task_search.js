@@ -111,7 +111,7 @@ function run(argv) {
   const result = [];
   for (let i = 0; i < tasks.length; i++) {
     const t = tasks[i];
-    const built = buildTask(t, { effectiveAvailability: true });
+    const built = buildTask(t);
 
     // Completion filter
     if (completed === "exclude" && built.completed) continue;

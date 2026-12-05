@@ -79,7 +79,7 @@ function run(argv) {
   function builtFor(task) {
     const id = task.id();
     if (builtById[id] !== undefined) return builtById[id];
-    const b = buildTask(task, { effectiveAvailability: true });
+    const b = buildTask(task);
     builtById[id] = b;
     return b;
   }

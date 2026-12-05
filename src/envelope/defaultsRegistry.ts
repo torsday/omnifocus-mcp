@@ -44,6 +44,7 @@ export const TASK_DEFAULTS: FieldDefaults<Task> = {
   dropped: { value: false },
   droppedAt: { value: null },
   available: { value: true },
+  availabilityUnknown: { value: false },
   blocked: { value: false },
   sequential: { value: false },
   completedByChildren: { value: false },

@@ -44,7 +44,25 @@
  * @see src/scripts/jxa/_helpers/build_task.js
  */
 // biome-ignore lint/suspicious/noExplicitAny: helper return is the projected domain shape — see file header.
-declare function buildTask(task: unknown, options?: { effectiveAvailability?: boolean }): any;
+declare function buildTask(task: unknown): any;
+
+/**
+ * Derive `available` (and the `availabilityUnknown` fail-closed flag) from
+ * sdef-declared task and project properties. Spliced alongside `buildTask`
+ * via `// @inline _helpers/build_task.js`; consumers call `buildTask`.
+ */
+declare function deriveAvailability(
+  task: unknown,
+  own: {
+    completed: boolean;
+    dropped: boolean;
+    blocked: boolean;
+    blockedReadFailed: boolean;
+    deferDate: string | null;
+    project: unknown;
+    projectReadFailed: boolean;
+  },
+): { available: boolean; unknown: boolean };
 
 /**
  * Build the repetition sub-object of a Task (rrule + anchor +
