@@ -58,14 +58,20 @@ so the bench runs them behind a fixture guard
 ([`fixtureGuard.ts`](./fixtureGuard.ts)) at the adapter seam. It is an
 allowlist and fails closed:
 
-- reads pass through;
+- reads pass through, but only the nine the workflows make, each mapped to
+  a JXA script reviewed (and scanned by the test) for writes and UI
+  changes. `evaluatePerspectiveRules` (creates a custom perspective and
+  switches the window) and `evaluateCustomPerspective` (switches the
+  window) are refused;
 - creates (tasks, projects, tags, folders) are named with the
   `mcp-fixture:bench ` prefix, which `scripts/clean-integration-db.js`
   (`pnpm of:clean`) sweeps, and the guard records every ID they return;
 - an update, complete, drop, move, delete, review, date or alarm call is
   refused, by throwing before the adapter call, unless its target and
   every object it references (project, parent, folder, tags) were recorded.
-  So `weekly-review` only marks the bench's own projects reviewed;
+  So `weekly-review` only marks the bench's own projects reviewed. A rename
+  in a patch keeps the prefix. `reorderTask`, whose position nests its
+  references, is refused outright;
 - every other call (settings, sync, undo, perspectives, attachments,
   windows, plugins, and any method added later) is refused;
 - fixtures stay out of the owner's Flagged and Forecast views: the guard

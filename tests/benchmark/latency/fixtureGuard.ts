@@ -11,7 +11,7 @@
  * transport call it lets through is the real one being timed. It is an
  * allowlist:
  *
- * - **Reads** ({@link READS}) pass through. `listProjectsDueForReview` is
+ * - **Reads** ({@link READS}) pass through: a reviewed list, one script each. `listProjectsDueForReview` is
  *   narrowed to the bench's own projects after the real call returns.
  * - **Creates** ({@link CREATES}) get the {@link BENCH_FIXTURE_PREFIX} name
  *   prefix the cleanup sweep deletes, and every ID they return is recorded.
@@ -24,7 +24,8 @@
  *
  * It also keeps fixtures out of the owner's Flagged and Forecast views until
  * the sweep runs: `flagged: true` is dropped and any due date is moved to
- * {@link FAR_FUTURE_DUE}. The write still takes the same script path (a due
+ * {@link FAR_FUTURE_DUE}. A rename in a write patch keeps the prefix, so a
+ * fixture can't be renamed out of the sweep's reach. The write still takes the same script path (a due
  * date is still set), only the value changes. The shared workflows keep their
  * values, because token-cost measures bytes and runs in memory.
  *
@@ -52,34 +53,31 @@ export class FixtureGuardRefusal extends Error {
 
 type Method = keyof OmniFocusAdapter;
 
-/** Pure reads: passed through untouched. */
-export const READS: ReadonlySet<Method> = new Set<Method>([
-  "listTasks",
-  "getTask",
-  "getNoteHtml",
-  "getTasksMany",
-  "listProjects",
-  "getProject",
-  "getProjectsMany",
-  "listProjectsDueForReview",
-  "listTags",
-  "getTag",
-  "getTagsMany",
-  "listFolders",
-  "getFolder",
-  "listPerspectives",
-  "evaluatePerspective",
-  "evaluateCustomPerspective",
-  "evaluatePerspectiveRules",
-  "getCustomPerspective",
-  "searchTasks",
-  "getLastSync",
-  "getForecast",
-  "getForecastTagWithName",
-  "listAttachments",
-  "getWindowState",
-  "getChangesSince",
-]);
+/**
+ * Reads the bench may make, each mapped to the JXA script the router sends
+ * it to (`ROUTING_TABLE` in `src/adapter/router.ts`). Every script here was
+ * reviewed: it only reads, and it never touches a window, a perspective
+ * selection or the undo stack. `fixtureGuard.test.ts` checks the routing and
+ * scans each script for write and UI calls. The list is exactly the reads
+ * the four workflows make; anything else, however read-like its name, is
+ * refused. Two traps it deliberately leaves out: `evaluatePerspectiveRules`
+ * creates (then deletes) a custom perspective and switches the front window,
+ * and `evaluateCustomPerspective` switches the owner's window.
+ */
+export const READ_SCRIPTS: Readonly<Partial<Record<Method, string>>> = Object.freeze({
+  listTasks: "task_list",
+  getTasksMany: "task_get_many",
+  searchTasks: "task_search",
+  listProjects: "project_list",
+  getProject: "project_get",
+  listProjectsDueForReview: "review_list_due",
+  getTag: "tag_get",
+  getForecast: "forecast_get",
+  evaluatePerspective: "perspective_evaluate",
+});
+
+/** Pure reads: passed through untouched (see {@link READ_SCRIPTS}). */
+export const READS: ReadonlySet<Method> = new Set(Object.keys(READ_SCRIPTS) as Method[]);
 
 /** Creates: prefixed, references checked, returned IDs recorded. */
 export const CREATES: ReadonlySet<Method> = new Set<Method>([
@@ -106,7 +104,6 @@ export const WRITES: ReadonlySet<Method> = new Set<Method>([
   "batchDeleteTasks",
   "batchDropTasks",
   "batchUndropTasks",
-  "reorderTask",
   "setTaskAlarms",
   "clearTaskAlarms",
   "updateProject",
@@ -125,11 +122,22 @@ export const WRITES: ReadonlySet<Method> = new Set<Method>([
   "deleteFolder",
 ]);
 
+// `reorderTask` is deliberately absent: its position nests references
+// (`{ before }`, `{ after }`, `{ at, in: { projectId | parentId } }`) and the
+// bench never reorders, so the default refusal covers it.
+
 /** Input fields that point at another object, which must also be a fixture. */
 const REF_FIELDS = ["projectId", "parentId", "folderId"] as const;
 const REF_LIST_FIELDS = ["tagIds", "addTagIds", "removeTagIds"] as const;
 
 type Loose = Record<string, unknown>;
+
+/** A `{ … }` literal, not a `Date`, array or other class instance. */
+function isPlainObject(x: unknown): x is Loose {
+  if (x === null || typeof x !== "object" || Array.isArray(x)) return false;
+  const proto: unknown = Object.getPrototypeOf(x);
+  return proto === Object.prototype || proto === null;
+}
 
 /**
  * Wrap `adapter` so the bench can only create fixture-named objects and only
@@ -164,16 +172,21 @@ export function guardFixtureWrites(
       for (const id of list as unknown[]) requireOwned(method, id, f);
     }
   };
-  /** Keep a fixture out of the owner's Flagged and Forecast views. */
-  const hide = <T>(input: T): T => {
-    if (input === null || typeof input !== "object") return input;
-    const o = { ...(input as Loose) };
+  /**
+   * Rewrite a plain-object input or patch: keep the fixture out of the
+   * owner's Flagged and Forecast views, and keep any (re)name under the
+   * prefix so the sweep still finds it. Anything else (a `Date`, an alarm
+   * list, a date string) passes through untouched.
+   */
+  const sanitize = <T>(input: T): T => {
+    if (!isPlainObject(input)) return input;
+    const o: Loose = { ...input };
     if (o.flagged === true) delete o.flagged;
     if (typeof o.dueDate === "string") o.dueDate = FAR_FUTURE_DUE;
+    if (typeof o.name === "string" && !o.name.startsWith(prefix)) o.name = `${prefix}${o.name}`;
     return o as T;
   };
-  const named = <T extends { name: string }>(input: T): T =>
-    hide(input.name.startsWith(prefix) ? input : { ...input, name: `${prefix}${input.name}` });
+  const named = <T extends { name: string }>(input: T): T => sanitize(input);
   const record = <T>(id: T): T => {
     owned.add(String(id));
     return id;
@@ -205,8 +218,7 @@ export function guardFixtureWrites(
   };
 
   /**
-   * Check a write's targets and references, and hide flags and due dates in
-   * any patch. Argument shapes: `(id, patch?)`, `(items[])` with
+   * Check a write's targets and references, and sanitize any patch. Argument shapes: `(id, patch?)`, `(items[])` with
    * `{ id, patch?, destination? }`, or `(id, destination)`.
    */
   const guardWrite = (method: Method, args: unknown[]): unknown[] => {
@@ -218,13 +230,13 @@ export function guardFixtureWrites(
         requireOwned(method, it.id, "target");
         checkRefs(method, it.patch);
         checkRefs(method, it.destination);
-        return it.patch === undefined ? it : { ...it, patch: hide(it.patch) };
+        return it.patch === undefined ? it : { ...it, patch: sanitize(it.patch) };
       });
       return [items, second, ...rest];
     }
     requireOwned(method, first, "target");
     checkRefs(method, second);
-    return [first, hide(second), ...rest];
+    return [first, sanitize(second), ...rest];
   };
 
   return new Proxy(adapter, {

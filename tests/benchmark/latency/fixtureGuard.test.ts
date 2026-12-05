@@ -7,10 +7,15 @@
  * stops the job first.
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { InMemoryAdapter } from "../../../src/adapter/inMemory/InMemoryAdapter.js";
 import type { OmniFocusAdapter } from "../../../src/adapter/OmniFocusAdapter.js";
+import { ROUTING_TABLE } from "../../../src/adapter/router.js";
 import type { FolderId, ProjectId, TagId, TaskId } from "../../../src/domain/ids.js";
+import { expandInlineDirectives } from "../../../src/scripts/scriptLoader.js";
 import { createBenchServices } from "./context.js";
 import {
   BENCH_FIXTURE_PREFIX,
@@ -18,6 +23,7 @@ import {
   FAR_FUTURE_DUE,
   FixtureGuardRefusal,
   guardFixtureWrites,
+  READ_SCRIPTS,
   READS,
   WRITES,
 } from "./fixtureGuard.js";
@@ -158,6 +164,30 @@ describe("guardFixtureWrites — refuses writes to anything it did not create", 
     expect(await snapshotAll(inner)).toEqual(before);
   });
 
+  test("reorderTask is refused, even into a fixture, so nested positions can't escape", async () => {
+    const { inner, real, guarded, before, fixtureTask, fixtureProject } = await setup();
+    await expect(async () =>
+      guarded.reorderTask(fixtureTask, { at: "start", in: { projectId: real.projectId } }),
+    ).rejects.toBeInstanceOf(FixtureGuardRefusal);
+    await expect(async () =>
+      guarded.reorderTask(fixtureTask, { at: "start", in: { projectId: fixtureProject } }),
+    ).rejects.toBeInstanceOf(FixtureGuardRefusal);
+    await expect(async () =>
+      guarded.reorderTask(fixtureTask, { before: real.projectTaskId }),
+    ).rejects.toBeInstanceOf(FixtureGuardRefusal);
+    expect(await snapshotAll(inner)).toEqual(before);
+  });
+
+  test("perspective calls that change the live database or the window are refused", async () => {
+    const { guarded } = await setup();
+    await expect(async () => guarded.evaluatePerspectiveRules([])).rejects.toBeInstanceOf(
+      FixtureGuardRefusal,
+    );
+    await expect(async () => guarded.evaluateCustomPerspective("abc")).rejects.toBeInstanceOf(
+      FixtureGuardRefusal,
+    );
+  });
+
   test("a call outside the allowlist is refused outright", async () => {
     const { guarded, fixtureTag } = await setup();
     await expect(async () => guarded.setForecastTagWithName(fixtureTag)).rejects.toBeInstanceOf(
@@ -186,6 +216,35 @@ describe("guardFixtureWrites — refuses writes to anything it did not create", 
     await guarded.deleteTask(fixtureTask);
   });
 
+  test("a rename in a write patch keeps the sweep prefix, for every kind", async () => {
+    const { inner, guarded, fixtureTask, fixtureProject, fixtureTag, fixtureFolder } =
+      await setup();
+    await guarded.updateTask(fixtureTask, { name: "Looks real" });
+    expect((await inner.getTask(fixtureTask)).name).toBe(`${BENCH_FIXTURE_PREFIX}Looks real`);
+    await guarded.batchUpdateTasks([{ id: fixtureTask, patch: { name: "Also real" } }]);
+    expect((await inner.getTask(fixtureTask)).name).toBe(`${BENCH_FIXTURE_PREFIX}Also real`);
+    await guarded.updateProject(fixtureProject, { name: "Looks real" });
+    expect((await inner.getProject(fixtureProject)).name).toBe(`${BENCH_FIXTURE_PREFIX}Looks real`);
+    await guarded.updateTag(fixtureTag, { name: "Looks real" });
+    expect((await inner.getTag(fixtureTag)).name).toBe(`${BENCH_FIXTURE_PREFIX}Looks real`);
+    await guarded.updateFolder(fixtureFolder, { name: "Looks real" });
+    expect((await inner.getFolder(fixtureFolder)).name).toBe(`${BENCH_FIXTURE_PREFIX}Looks real`);
+  });
+
+  test("writes whose second argument isn't a patch go through unchanged", async () => {
+    const { inner, guarded, fixtureTask, fixtureProject } = await setup();
+    const at = new Date("2026-03-01T12:00:00.000Z");
+    await guarded.completeTask(fixtureTask, at);
+    expect((await inner.getTask(fixtureTask)).completed).toBe(true);
+    await guarded.uncompleteTask(fixtureTask);
+    await guarded.dropTask(fixtureTask, at);
+    await guarded.undropTask(fixtureTask);
+    await guarded.setTaskAlarms(fixtureTask, [{ kind: "due-relative", offsetSeconds: -600 }]);
+    await guarded.clearTaskAlarms(fixtureTask);
+    await guarded.setProjectNextReviewDate(fixtureProject, "2030-01-01T00:00:00.000Z");
+    await guarded.completeProject(fixtureProject, at);
+  });
+
   test("batch-created tasks are recorded as fixtures", async () => {
     const { guarded } = await setup();
     const outcome = await guarded.batchCreateTasks([{ name: "a" }, { name: "b" }]);
@@ -209,6 +268,31 @@ describe("guardFixtureWrites — refuses writes to anything it did not create", 
     for (const m of CREATES) expect(READS.has(m) || WRITES.has(m), m).toBe(false);
     for (const m of WRITES) expect(READS.has(m), m).toBe(false);
   });
+
+  test.each(Object.entries(READ_SCRIPTS))(
+    "read %s routes to JXA script %s, which makes no writes and no UI changes",
+    (method, script) => {
+      // The router must send it where the review says, or the review is moot.
+      expect(ROUTING_TABLE[method as keyof OmniFocusAdapter]).toBe("jxa");
+      const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../../../src/scripts/jxa");
+      const raw = readFileSync(resolve(dir, `${script}.js`), "utf8");
+      // Comments can name anything; scan the code only.
+      const code = expandInlineDirectives(raw, dir)
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "");
+      const forbidden = [
+        /window/i, // front-window perspective or focus
+        /\.perspective\s*=/, // perspective selection
+        /evaluateJavascript/, // escapes to OmniJS, which this scan can't see
+        /\.(make|delete|remove|add|duplicate|move|markComplete|markIncomplete|markReviewed)\s*\(/,
+        /deleteObject|undo|redo|synchronize/,
+        // assignment to a property of an OmniFocus object (`x.name = …`) or a
+        // setter call; local `predicate.flagged = …` objects are allowed below
+        /(?<!predicate)\.(name|note|flagged|completed|dropped|dueDate|deferDate|tags|status|containingProject|parentTask|assignedContainer)\s*=(?!=)/,
+      ];
+      for (const re of forbidden) expect(code, `${script}.js matches ${re}`).not.toMatch(re);
+    },
+  );
 
   test("the prefix is the exact one the cleanup sweep deletes, and the far-future due is far", () => {
     // scripts/clean-integration-db.js: FIXTURE_PREFIX = "mcp-fixture:".
