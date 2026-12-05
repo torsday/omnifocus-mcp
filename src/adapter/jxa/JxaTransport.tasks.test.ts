@@ -92,6 +92,19 @@ describe("JxaTransport — listTasks", () => {
     expect(arg.dueBefore).toBe("2026-12-31T00:00:00Z");
   });
 
+  it.each([
+    [undefined, false],
+    [{}, false],
+    [{ computeAvailability: true }, false],
+    [{ computeAvailability: false }, true],
+  ])("options %j sends skipAvailability: %s (#1142)", async (options, skip) => {
+    const spawner = spawnerReturning({ tasks: [] });
+    const t = new JxaTransport({ spawner });
+    await t.listTasks({}, options);
+    const call = (spawner as ReturnType<typeof vi.fn>).mock.calls[0] as [string, string];
+    expect((JSON.parse(call[1]) as { skipAvailability: boolean }).skipAvailability).toBe(skip);
+  });
+
   it("returns empty array when no tasks", async () => {
     const t = new JxaTransport({ spawner: spawnerReturning({ tasks: [] }) });
     expect(await t.listTasks({})).toEqual([]);

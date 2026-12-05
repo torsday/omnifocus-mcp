@@ -21,12 +21,17 @@
  *     The call must be guarded, not just the property reference.
  *   - #1133 — `available` is derived by `deriveAvailability` below; OF 4.x
  *     has no `available()` / `effectivelyAvailable()` accessor.
+ *   - #1142 — `options.availability === false` skips `deriveAvailability`
+ *     and its Apple Events; the task then reads `available: false` with
+ *     `availabilityUnknown: true`, the same shape as a failed read. Callers
+ *     pass it only when the response won't carry either field.
  *
  * @param {object} task — JXA Task specifier
+ * @param {{ availability?: boolean }} [options]
  * @returns {object} canonical Task shape per `src/domain/task.ts`
  */
 // biome-ignore lint/correctness/noUnusedVariables: inlined into JXA consumers via @inline directive (ADR-0020).
-function buildTask(task) {
+function buildTask(task, options) {
   // OmniFocus 4.x note (#673): on a real Project specifier returned by
   // `task.containingProject()`, calling `.class()` throws "Can't convert
   // types". Only the document responds to `.class()` successfully. So:
@@ -171,15 +176,21 @@ function buildTask(task) {
     blockedReadFailed = true;
   }
 
-  const availability = deriveAvailability(task, {
-    completed: completed,
-    dropped: dropped,
-    blocked: blocked,
-    blockedReadFailed: blockedReadFailed,
-    deferDate: deferDate,
-    project: project,
-    projectReadFailed: projectReadFailed,
-  });
+  // Not computed → not known: reuse the fail-closed shape rather than a
+  // confident `false` (#1142).
+  const availability =
+    options && options.availability === false
+      ? { available: false, unknown: true }
+      : deriveAvailability(task, {
+          completed: completed,
+          dropped: dropped,
+          blocked: blocked,
+          blockedReadFailed: blockedReadFailed,
+          deferDate: deferDate,
+          project: project,
+          projectId: projectId,
+          projectReadFailed: projectReadFailed,
+        });
 
   // Guard against "Can't get object." thrown when invoking these — see #498.
   // JXA reports creationDate/modificationDate as truthy functions even on
@@ -290,7 +301,8 @@ function buildTask(task) {
 //     project to check; anything else → unknown.
 //   - project `effectiveStatus()` throws → `status()` other than active proves
 //     "unavailable"; "active" can't rule out a dropped folder → unknown.
-//     An unrecognised status string → unknown.
+//     An unrecognised status string → unknown. The project read (fallback
+//     included) is cached per project for the run; see readProjectStatus.
 function deriveAvailability(task, own) {
   if (own.completed || own.dropped) return { available: false, unknown: false };
 
@@ -330,25 +342,11 @@ function deriveAvailability(task, own) {
   }
 
   if (own.project) {
-    let raw = null;
-    let fromEffective = true;
-    try {
-      raw = own.project.effectiveStatus();
-    } catch (_e) {
-      fromEffective = false;
-      try {
-        raw = own.project.status();
-      } catch (_e2) {
-        raw = null;
-      }
-    }
-    // OF 4.8.8 returns "active status" / "on hold status" / "done status" /
-    // "dropped status"; older builds (and the sandbox) omit the suffix.
-    const status = typeof raw === "string" ? raw.replace(/ status$/, "") : null;
-    if (status === "on hold" || status === "done" || status === "dropped") {
+    const read = readProjectStatus(own.project, own.projectId);
+    if (read.status === "on hold" || read.status === "done" || read.status === "dropped") {
       return { available: false, unknown: false };
     }
-    if (status !== "active" || !fromEffective) unknown = true;
+    if (read.status !== "active" || !read.fromEffective) unknown = true;
   } else if (own.projectReadFailed) {
     let inbox = false;
     try {
@@ -360,6 +358,45 @@ function deriveAvailability(task, own) {
   }
 
   return { available: !unknown, unknown: unknown };
+}
+
+// A project's status, read once per project per script run (#1142). Every
+// task in a project shares the answer, so an unscoped `task_list` would
+// otherwise pay one or two Apple Events per task for the same value. The
+// cache lives inside `run()` (the helper is spliced there), so each run
+// starts empty and never sees a status from an earlier call. A project
+// whose `id()` couldn't be read has no key and is read uncached.
+const projectStatusById = new Map();
+
+/**
+ * @param {any} project — JXA Project specifier
+ * @param {string|null} projectId
+ * @returns {{ status: string|null, fromEffective: boolean }}
+ */
+function readProjectStatus(project, projectId) {
+  if (projectId !== null && projectStatusById.has(projectId)) {
+    return projectStatusById.get(projectId);
+  }
+  let raw = null;
+  let fromEffective = true;
+  try {
+    raw = project.effectiveStatus();
+  } catch (_e) {
+    fromEffective = false;
+    try {
+      raw = project.status();
+    } catch (_e2) {
+      raw = null;
+    }
+  }
+  // OF 4.8.8 returns "active status" / "on hold status" / "done status" /
+  // "dropped status"; older builds (and the sandbox) omit the suffix.
+  const read = {
+    status: typeof raw === "string" ? raw.replace(/ status$/, "") : null,
+    fromEffective: fromEffective,
+  };
+  if (projectId !== null) projectStatusById.set(projectId, read);
+  return read;
 }
 
 // OmniFocus 4.x note (#1071): the JXA RepetitionRule specifier does NOT expose

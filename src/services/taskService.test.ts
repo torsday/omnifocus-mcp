@@ -145,7 +145,7 @@ describe("TaskService.list — filters", () => {
 
     const spy = vi.spyOn(adapter, "listTasks");
     const out = await service.list({ tagIds: [t1 as TagId] });
-    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ tagId: t1 }));
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ tagId: t1 }), expect.anything());
     expect(out.tasks.map((t) => t.name)).toEqual(["at-home"]);
   });
 
@@ -181,6 +181,7 @@ describe("TaskService.list — filters", () => {
         dueAfter: "2026-04-01T00:00:00Z",
         deferredBefore: "2026-04-15T00:00:00Z",
       }),
+      expect.anything(),
     );
   });
 });
@@ -309,6 +310,45 @@ describe("TaskService.list — cache", () => {
     await service.list({ flagged: true, limit: 10 });
     await service.list({ flagged: true, limit: 10, includeLinks: true });
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("TaskService.list — computeAvailability (#1142)", () => {
+  it("asks the adapter for availability by default", async () => {
+    const { service, adapter } = makeHarness();
+    const spy = vi.spyOn(adapter, "listTasks");
+    await service.list({ flagged: true, limit: 10 });
+    expect(spy).toHaveBeenCalledWith({ flagged: true }, { computeAvailability: true });
+  });
+
+  it("passes computeAvailability: false through to the adapter", async () => {
+    const { service, adapter } = makeHarness();
+    const spy = vi.spyOn(adapter, "listTasks");
+    await service.list({ flagged: true, limit: 10, computeAvailability: false });
+    expect(spy).toHaveBeenCalledWith({ flagged: true }, { computeAvailability: false });
+  });
+
+  it("never serves a page built without availability to a caller that needs it", async () => {
+    const { service, adapter } = makeHarness();
+    await adapter.createTask({ name: "a", flagged: true });
+    const spy = vi.spyOn(adapter, "listTasks");
+    await service.list({ flagged: true, limit: 10, computeAvailability: false });
+    const full = await service.list({ flagged: true, limit: 10 });
+    expect(full.cacheHit).toBe(false);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps cursors valid when computeAvailability changes mid-sequence", async () => {
+    const { service, adapter } = makeHarness();
+    for (let i = 0; i < 3; i++) await adapter.createTask({ name: `t${i}`, flagged: true });
+    const first = await service.list({ flagged: true, limit: 2, computeAvailability: false });
+    expect(first.nextCursor).not.toBeNull();
+    const second = await service.list({
+      flagged: true,
+      limit: 2,
+      cursor: first.nextCursor as string,
+    });
+    expect(second.tasks).toHaveLength(1);
   });
 });
 

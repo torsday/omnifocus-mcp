@@ -45,6 +45,22 @@ export interface TaskFilter {
   inbox?: boolean;
 }
 
+/**
+ * Read hints for {@link OmniFocusAdapter.listTasks} (#1142). Unlike
+ * {@link TaskFilter}, these never change which tasks come back.
+ */
+export interface ListTasksOptions {
+  /**
+   * `false` lets a transport skip working out `available`, which costs
+   * several Apple Events per task on JXA. A skipped task reads
+   * `available: false` with `availabilityUnknown: true`, so pass `false`
+   * only when the result won't surface either field. Ignored when the
+   * filter sets `available`. Default `true`; transports that compute
+   * availability for free may ignore it.
+   */
+  computeAvailability?: boolean;
+}
+
 export interface CreateTaskInput {
   name: string;
   /**
@@ -326,7 +342,7 @@ export interface UpdateCustomPerspectiveInput {
 export interface OmniFocusAdapter {
   // -- Tasks -----------------------------------------------------------------
 
-  listTasks(filter: TaskFilter): Promise<Task[]>;
+  listTasks(filter: TaskFilter, options?: ListTasksOptions): Promise<Task[]>;
   getTask(id: TaskId): Promise<Task>;
   /** Fetch the HTML note for a task or project. Returns null when the item has no note or noteHtml is unavailable. */
   getNoteHtml(kind: "task" | "project", id: TaskId | ProjectId): Promise<string | null>;

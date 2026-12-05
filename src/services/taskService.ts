@@ -31,7 +31,11 @@
  */
 
 import { z } from "zod";
-import type { OmniFocusAdapter, TaskFilter } from "../adapter/OmniFocusAdapter.js";
+import type {
+  ListTasksOptions,
+  OmniFocusAdapter,
+  TaskFilter,
+} from "../adapter/OmniFocusAdapter.js";
 import { isIsoDateString, isRelativeDateShortcut, resolveRelativeDate } from "../domain/dates.js";
 import type { ProjectId, TagId, TaskId } from "../domain/ids.js";
 import { buildTaskLinks } from "../domain/links.js";
@@ -100,6 +104,15 @@ export interface TaskListInput {
    * and `tagIds` on the task directly.
    */
   includeLinks?: boolean;
+  /**
+   * `false` when the caller's response won't carry `available` or
+   * `availabilityUnknown` (a `fields` projection without them), so the
+   * transport can skip the per-task availability reads (#1142). Not part of
+   * the filter hash, so cursors stay valid across `fields` changes; it is
+   * part of the cache key, so a skipped page never answers a caller that
+   * needs availability. See {@link ListTasksOptions.computeAvailability}.
+   */
+  computeAvailability?: boolean;
 }
 
 export interface TaskGetInput {
@@ -189,14 +202,15 @@ export class TaskService {
 
     const cursor = input.cursor !== undefined ? decodeCursor(input.cursor, filterHash) : undefined;
 
-    const cacheKey = this.cacheKeyFor(filterHash, limit, input.cursor);
+    const computeAvailability = input.computeAvailability !== false;
+    const cacheKey = this.cacheKeyFor(filterHash, limit, input.cursor, computeAvailability);
     const cacheHit = this.cache.has(cacheKey);
 
     // The cached payload is the final page slice — not the adapter's raw list —
     // so cursor pagination remains stable under cache re-use. `_links` is
     // injected post-cache so toggling includeLinks doesn't fragment the cache.
     const { tasks: bareTasks, nextCursor } = await this.cache.wrap(cacheKey, async () =>
-      this.fetchPage(input, normalized, cursor, limit, filterHash),
+      this.fetchPage(input, normalized, cursor, limit, filterHash, { computeAvailability }),
     );
 
     const tasks = resolveIncludeLinks(input.includeLinks)
@@ -284,9 +298,10 @@ export class TaskService {
     cursor: CursorPayload | undefined,
     limit: number,
     filterHash: string,
+    options: ListTasksOptions,
   ): Promise<{ tasks: Task[]; nextCursor: string | null }> {
     const adapterFilter = this.toAdapterFilter(input, normalized);
-    const raw = await this.adapter.listTasks(adapterFilter);
+    const raw = await this.adapter.listTasks(adapterFilter, options);
 
     // Post-filter: multi-tag intersection (adapter only supports a single tag).
     const postFiltered =
@@ -477,14 +492,21 @@ export class TaskService {
 
   // -- Internal: cache key + cursor --------------------------------------
 
-  private cacheKeyFor(filterHash: string, limit: number, cursor: string | undefined): string {
+  private cacheKeyFor(
+    filterHash: string,
+    limit: number,
+    cursor: string | undefined,
+    computeAvailability: boolean,
+  ): string {
     // Prefix chosen to align with the `search:*` invalidation scope if we
     // decide to widen it later; for now, treat task list results as
     // task-scoped (every task:* invalidation also wipes them).
     // `limit` is part of the key (the cached value is the limit-sized page
     // slice) but deliberately NOT part of the filterHash, so cursors survive
-    // limit changes mid-sequence.
-    return `search:tasks:${filterHash}:${limit}:${cursor ?? "first"}`;
+    // limit changes mid-sequence. A page built without availability (#1142)
+    // carries placeholder `available` values, so it gets its own key.
+    const suffix = computeAvailability ? "" : ":no-availability";
+    return `search:tasks:${filterHash}:${limit}:${cursor ?? "first"}${suffix}`;
   }
 
   private encodeNextCursor(

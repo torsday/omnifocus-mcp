@@ -274,6 +274,13 @@ describe("TransportRouter — routing", () => {
     await router.moveTask(T_ID, dest);
     expect(omnijs.moveTask).toHaveBeenCalledWith(T_ID, dest);
   });
+
+  it("forwards listTasks read options (#1142)", async () => {
+    const jxa = { ...makeStub("jxa"), listTasks: vi.fn(async () => []) };
+    const router = new TransportRouter({ jxa, omnijs: makeStub("omnijs") });
+    await router.listTasks({ flagged: true }, { computeAvailability: false });
+    expect(jxa.listTasks).toHaveBeenCalledWith({ flagged: true }, { computeAvailability: false });
+  });
 });
 
 describe("TransportRouter — table integrity", () => {
