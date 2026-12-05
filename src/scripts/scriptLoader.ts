@@ -30,6 +30,7 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { OnLoadArgs, OnLoadResult, Plugin, PluginBuild } from "esbuild";
 
 /** Matches any path that resolves under `src/scripts/`. */
@@ -54,7 +55,7 @@ export function expandInlineDirectives(source: string, baseDir: string): string 
 }
 
 /** Read a script file and wrap its contents as a default string export. */
-function scriptAsDefaultExport(path: string): string {
+export function scriptAsDefaultExport(path: string): string {
   const source = readFileSync(path, "utf8");
   const expanded = expandInlineDirectives(source, dirname(path));
   return `export default ${JSON.stringify(expanded)};`;
@@ -100,6 +101,53 @@ export function scriptInlinerVitePlugin(): {
       const cleanId = id.split("?", 1)[0] ?? id;
       if (!SCRIPTS_RE.test(cleanId)) return null;
       return scriptAsDefaultExport(resolve(cleanId));
+    },
+  };
+}
+
+/** Result shape of a Node `module.registerHooks` resolve hook (the subset used here). */
+interface NodeResolveResult {
+  url: string;
+  format?: string | null | undefined;
+  shortCircuit?: boolean | undefined;
+}
+
+/**
+ * Node module-hook equivalent of {@link scriptInlinerPlugin}, for code that
+ * runs under plain `node --import tsx` rather than the tsup bundle or vitest.
+ * The latency bench workers are the case (#1143): without this, importing
+ * `JxaTransport` fails with "does not provide an export named 'default'".
+ *
+ * It is a `resolve` hook, not a `load` hook: a script import is redirected to
+ * a `data:` URL holding the default-string-export module, so no other module's
+ * load passes through it. (On Node 24.3 a synchronous `load` hook that calls
+ * `nextLoad` fails for CommonJS dependencies, whose default source is empty.)
+ *
+ * Register it with `module.registerHooks(scriptInlinerNodeHooks())` before
+ * any adapter module loads; see `tests/benchmark/latency/registerScriptLoader.ts`.
+ */
+export function scriptInlinerNodeHooks(): {
+  resolve(
+    specifier: string,
+    context: unknown,
+    nextResolve: (specifier: string, context?: unknown) => NodeResolveResult,
+  ): NodeResolveResult;
+} {
+  return {
+    resolve(specifier, context, nextResolve) {
+      const resolved = nextResolve(specifier, context);
+      if (resolved.url.startsWith("file:")) {
+        const path = fileURLToPath(resolved.url);
+        if (SCRIPTS_RE.test(path)) {
+          const source = scriptAsDefaultExport(path);
+          return {
+            url: `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`,
+            format: "module",
+            shortCircuit: true,
+          };
+        }
+      }
+      return resolved;
     },
   };
 }

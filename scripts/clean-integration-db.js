@@ -1,27 +1,30 @@
 #!/usr/bin/env node
 // =============================================================================
-// clean-integration-db.js — delete every `mcp-fixture`-prefixed object from the
+// clean-integration-db.js — delete every `mcp-fixture:`-prefixed object from the
 // live OmniFocus database, without re-seeding.
 // =============================================================================
 // The integration tier (`tests/contract/adapter.contract.ts` sandbox mode,
 // `seed-integration-db.js`) names every object it creates with the
-// `mcp-fixture` base prefix so the live database can be swept clean. The
-// sandbox harness bulk-deletes its own `mcp-fixture-<runId>` folder in
+// `mcp-fixture:` prefix so the live database can be swept clean. The
+// sandbox harness bulk-deletes its own `mcp-fixture:sandbox-<runId>` folder in
 // `afterAll` — but if the suite is killed mid-run (timeout, CI cancel, a
 // crash) that teardown never fires and the fixture tree survives. See #1101.
 //
-// This script is the safety net: it deletes ALL `mcp-fixture*` items
+// This script is the safety net: it deletes ALL `mcp-fixture:` items
 // regardless of which run created them, so it's safe to run as a pre/post
 // bookend around the integration suite (`pnpm of:clean`) and as an
 // `if: always()` CI teardown step. It does NOT seed — that's
 // `seed-integration-db.js`'s job.
 //
-// SAFETY: only objects whose name starts with `mcp-fixture` are touched.
+// SAFETY: only objects whose name starts with exactly `mcp-fixture:` (colon
+// included, case-sensitive) are touched. The colon matters: deleting a folder
+// or project deletes everything inside it, so a looser match (`mcp-fixture`,
+// `MCP-Fixture…`) could take a real folder of the owner's with it (#1143).
 // Your real projects/folders/tags/tasks are never matched. The match is the
-// same `startsWith(PREFIX_BASE)` rule `seed-integration-db.js --clean` uses.
+// same `startsWith("mcp-fixture:")` rule `seed-integration-db.js --clean` uses.
 //
 // Usage:
-//   node scripts/clean-integration-db.js          # delete all mcp-fixture* items
+//   node scripts/clean-integration-db.js          # delete all mcp-fixture: items
 //   node scripts/clean-integration-db.js --dry-run # report what would be deleted, delete nothing
 //
 // Exit codes:
@@ -31,7 +34,7 @@
 
 import { spawnSync } from "node:child_process";
 
-const FIXTURE_PREFIX_BASE = "mcp-fixture";
+const FIXTURE_PREFIX = "mcp-fixture:";
 const dryRun = process.argv.includes("--dry-run");
 
 /** Run a JXA script string via `osascript -l JavaScript`. */
@@ -74,7 +77,7 @@ function die(msg) {
 const cleanOmniJs = `
 (() => {
   "use strict";
-  const PREFIX_BASE = ${JSON.stringify(FIXTURE_PREFIX_BASE)};
+  const PREFIX = ${JSON.stringify(FIXTURE_PREFIX)};
   const dryRun = ${JSON.stringify(dryRun)};
   const deleted = { projects: 0, inboxTasks: 0, folders: 0, tags: 0 };
   const names = [];
@@ -83,7 +86,7 @@ const cleanOmniJs = `
     coll.slice().forEach((obj) => {
       let n;
       try { n = obj.name; } catch (_) { return; } // zombie ref — already gone
-      if (!n || !n.startsWith(PREFIX_BASE)) return;
+      if (typeof n !== "string" || !n.startsWith(PREFIX)) return;
       if (dryRun) {
         deleted[kind]++;
         if (names.length < 200) names.push(kind + ": " + n);
@@ -119,7 +122,7 @@ const cleanScript = `
 
 log("omnifocus-mcp integration cleanup");
 log("---------------------------------");
-log(`Mode: ${dryRun ? "dry-run (report only)" : "delete all mcp-fixture* items"}`);
+log(`Mode: ${dryRun ? "dry-run (report only)" : "delete all mcp-fixture: items"}`);
 
 let result;
 try {

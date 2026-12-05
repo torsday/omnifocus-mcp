@@ -1,8 +1,13 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { expandInlineDirectives, scriptInlinerPlugin } from "./scriptLoader.js";
+import {
+  expandInlineDirectives,
+  scriptInlinerNodeHooks,
+  scriptInlinerPlugin,
+} from "./scriptLoader.js";
 
 /**
  * Simulates what esbuild calls when it encounters a matching import.
@@ -217,5 +222,32 @@ describe("scriptInlinerPlugin × @inline integration", () => {
     expect(decoded).toContain("function buildTask(t) { return t.id(); }");
     expect(decoded).toContain("function run(argv) { return buildTask(argv[0]); }");
     expect(decoded).not.toContain("// @inline");
+  });
+});
+
+describe("scriptInlinerNodeHooks (#1143)", () => {
+  const nextFor = (url: string) => () => ({ url, format: "module" });
+
+  it("redirects a src/scripts/**/*.js import to a default-string-export data: URL", () => {
+    const path = resolve("src/scripts/jxa/ping.js");
+    const result = scriptInlinerNodeHooks().resolve(
+      "./ping.js",
+      {},
+      nextFor(pathToFileURL(path).href),
+    );
+    expect(result.shortCircuit).toBe(true);
+    expect(result.format).toBe("module");
+    const prefix = "data:text/javascript;charset=utf-8,";
+    expect(result.url.startsWith(prefix)).toBe(true);
+    const source = decodeURIComponent(result.url.slice(prefix.length));
+    const match = source.match(/^export default ([\s\S]+);$/);
+    expect(JSON.parse((match as RegExpMatchArray)[1] as string)).toBe(readFileSync(path, "utf8"));
+  });
+
+  it("passes every other module through unchanged", () => {
+    const hooks = scriptInlinerNodeHooks();
+    const other = pathToFileURL(resolve("src/scripts/scriptLoader.ts")).href;
+    expect(hooks.resolve("./scriptLoader.js", {}, nextFor(other)).url).toBe(other);
+    expect(hooks.resolve("node:fs", {}, nextFor("node:fs")).url).toBe("node:fs");
   });
 });

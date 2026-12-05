@@ -82,7 +82,9 @@ export interface SandboxOptions {
   /**
    * Prefix for the fixture folder name. Reused by
    * `scripts/seed-integration-db.js`'s sweep so abandoned fixtures from
-   * crashed runs eventually get cleaned up. Defaults to `"mcp-fixture"`.
+   * crashed runs eventually get cleaned up. Defaults to `"mcp-fixture:"`;
+   * the sweep only matches names starting with exactly that, colon included.
+   * The folder is named `<prefix>sandbox-<runId>`.
    */
   prefix?: string;
   /**
@@ -145,9 +147,9 @@ export function runAdapterContract(label: string, options: AdapterContractOption
     beforeAll(async () => {
       if (!sandboxEnabled) return;
       const setupAdapter = await options.createAdapter();
-      const prefix = options.sandbox?.prefix ?? "mcp-fixture";
+      const prefix = options.sandbox?.prefix ?? "mcp-fixture:";
       const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-      sandboxFolderId = await setupAdapter.createFolder({ name: `${prefix}-${runId}` });
+      sandboxFolderId = await setupAdapter.createFolder({ name: `${prefix}sandbox-${runId}` });
     }, hookTimeout);
 
     beforeEach(async () => {
