@@ -222,8 +222,10 @@
     // OmniJS has no `blocked`/`available`/`dropped` booleans on Task — the
     // computed state lives on `taskStatus` (a Task.Status enum value); map it
     // (same pattern as task_create.js). Next/DueSoon/Overdue are refinements
-    // of Available, so all four count as available, matching JXA's
-    // task.available().
+    // of Available, so all four count as available. The JXA transport derives
+    // availability itself (build_task.js, #1133) and differs in two places:
+    // it counts an action group with an available child as available (OmniJS
+    // reports such groups as Blocked), and it doesn't model on-hold tags.
     const status = task.taskStatus;
 
     return {

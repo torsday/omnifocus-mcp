@@ -47,7 +47,7 @@ Adopt a `// @inline <relative-path>` directive expanded by `scriptInlinerPlugin`
 
 - Helpers contain only function declarations (`function buildTask(task) { ... }`), not assignments.
 - Helpers may declare local utility functions inside themselves but must not collide with any name a consumer script defines at the same scope.
-- Helpers parameterize behavior via options arguments rather than splitting into variants. Example: `buildTask(task, { effectiveAvailability: true })` for forecast/search consumers that want `task.effectivelyAvailable()` instead of `task.available()`. This preserves a single canonical helper while supporting per-consumer semantic differences.
+- Helpers parameterize behavior via options arguments rather than splitting into variants. Example: `buildTask(task, { effectiveAvailability: true })` for forecast/search consumers that want `task.effectivelyAvailable()` instead of `task.available()`. This preserves a single canonical helper while supporting per-consumer semantic differences. _(Update, #1133: OF 4.x exposes neither `available()` nor `effectivelyAvailable()` on a JXA task, so `buildTask` now derives one availability rule from defer, project and blocked state and the option was removed. The options-argument pattern itself stands.)_
 
 **Consumer-design rules:**
 
@@ -91,7 +91,7 @@ Status quo plus a CI check that fails when any pair of `buildTask` copies diverg
 
 - Reading a consumer script source no longer shows the full code that runs. The reader has to follow `// @inline` directives to the helper file. Mitigated by short, descriptive helper paths and a one-line comment at the top of each consumer.
 - The `_helpers/` directory matches `SCRIPTS_RE` and is therefore picked up by the loader as a default-string-export module too. Harmless because nothing imports them by path — but documented as a convention so it isn't tripped over.
-- Behavior changes during reconciliation must be enumerated and reviewed. The first migration ([#686](https://github.com/torsday/omnifocus-mcp/issues/686)) merges 8 `buildTask` copies into one canonical version, with the `effectiveAvailability` flag preserving the only intentional semantic split.
+- Behavior changes during reconciliation must be enumerated and reviewed. The first migration ([#686](https://github.com/torsday/omnifocus-mcp/issues/686)) merges 8 `buildTask` copies into one canonical version, with the `effectiveAvailability` flag preserving the only intentional semantic split. _(Update, #1133: that split is gone; see the note on the options-argument example above.)_
 
 ### Risks
 

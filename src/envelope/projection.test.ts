@@ -67,6 +67,27 @@ describe("applyProjection", () => {
   });
 });
 
+describe("applyProjection — companion fields (#1133)", () => {
+  test("selecting `available` also returns `availabilityUnknown` when set", () => {
+    const task = { id: "t1", name: "x", available: false, availabilityUnknown: true };
+    expect(applyProjection(task, ["available"])).toEqual({
+      id: "t1",
+      available: false,
+      availabilityUnknown: true,
+    });
+  });
+
+  test("adds nothing when the record has no `availabilityUnknown`", () => {
+    const task = { id: "t1", name: "x", available: true };
+    expect(applyProjection(task, ["available"])).toEqual({ id: "t1", available: true });
+  });
+
+  test("`availabilityUnknown` isn't returned unless `available` (or itself) is requested", () => {
+    const task = { id: "t1", name: "x", available: false, availabilityUnknown: true };
+    expect(applyProjection(task, ["name"])).toEqual({ id: "t1", name: "x" });
+  });
+});
+
 describe("applyProjectionMany", () => {
   const records = [
     { id: "t1", name: "a", flagged: true },

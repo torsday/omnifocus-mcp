@@ -55,11 +55,23 @@ export function validateFields(
 }
 
 /**
+ * Fields that travel with a requested field. Selecting the key also returns
+ * each companion when the record carries it. `availabilityUnknown` qualifies
+ * `available` (a fail-closed `false` from the JXA transport, #1133), so a
+ * caller asking only for `available` must still see that the value is a
+ * default rather than a finding.
+ */
+const COMPANION_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  available: ["availabilityUnknown"],
+};
+
+/**
  * Apply a top-level projection to a single record.
  *
  * - `fields === undefined`: returns the record unchanged (no projection).
  * - `fields` is present (any length, including empty): returns a new
- *   object containing only the requested fields plus `id`.
+ *   object containing only the requested fields plus `id`, plus any
+ *   {@link COMPANION_FIELDS} of a requested field that the record carries.
  *
  * The function is generic over `T` so the return type carries the input's
  * shape; callers writing tests can compare projected fields directly.
@@ -73,8 +85,10 @@ export function applyProjection<T extends { id: unknown }>(
   const out: Partial<T> = { id: record.id } as Partial<T>;
   for (const f of fields) {
     if (f === "id") continue;
-    if (Object.hasOwn(record, f)) {
-      (out as Record<string, unknown>)[f] = (record as Record<string, unknown>)[f];
+    for (const key of [f, ...(COMPANION_FIELDS[f] ?? [])]) {
+      if (Object.hasOwn(record, key)) {
+        (out as Record<string, unknown>)[key] = (record as Record<string, unknown>)[key];
+      }
     }
   }
   return out;
