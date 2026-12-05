@@ -105,10 +105,10 @@ export function scriptInlinerVitePlugin(): {
   };
 }
 
-/** Result shape of a Node `module.registerHooks` load hook (the subset used here). */
-interface NodeLoadResult {
+/** Result shape of a Node `module.registerHooks` resolve hook (the subset used here). */
+interface NodeResolveResult {
+  url: string;
   format?: string | null | undefined;
-  source?: string | ArrayBuffer | NodeJS.TypedArray | undefined;
   shortCircuit?: boolean | undefined;
 }
 
@@ -118,25 +118,36 @@ interface NodeLoadResult {
  * The latency bench workers are the case (#1143): without this, importing
  * `JxaTransport` fails with "does not provide an export named 'default'".
  *
+ * It is a `resolve` hook, not a `load` hook: a script import is redirected to
+ * a `data:` URL holding the default-string-export module, so no other module's
+ * load passes through it. (On Node 24.3 a synchronous `load` hook that calls
+ * `nextLoad` fails for CommonJS dependencies, whose default source is empty.)
+ *
  * Register it with `module.registerHooks(scriptInlinerNodeHooks())` before
  * any adapter module loads; see `tests/benchmark/latency/registerScriptLoader.ts`.
  */
 export function scriptInlinerNodeHooks(): {
-  load(
-    url: string,
+  resolve(
+    specifier: string,
     context: unknown,
-    nextLoad: (url: string, context?: unknown) => NodeLoadResult,
-  ): NodeLoadResult;
+    nextResolve: (specifier: string, context?: unknown) => NodeResolveResult,
+  ): NodeResolveResult;
 } {
   return {
-    load(url, context, nextLoad) {
-      if (url.startsWith("file:")) {
-        const path = fileURLToPath(url);
+    resolve(specifier, context, nextResolve) {
+      const resolved = nextResolve(specifier, context);
+      if (resolved.url.startsWith("file:")) {
+        const path = fileURLToPath(resolved.url);
         if (SCRIPTS_RE.test(path)) {
-          return { format: "module", source: scriptAsDefaultExport(path), shortCircuit: true };
+          const source = scriptAsDefaultExport(path);
+          return {
+            url: `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`,
+            format: "module",
+            shortCircuit: true,
+          };
         }
       }
-      return nextLoad(url, context);
+      return resolved;
     },
   };
 }

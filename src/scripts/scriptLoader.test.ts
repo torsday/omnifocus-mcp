@@ -226,21 +226,28 @@ describe("scriptInlinerPlugin × @inline integration", () => {
 });
 
 describe("scriptInlinerNodeHooks (#1143)", () => {
-  const next = () => ({ format: "module", source: "NEXT", shortCircuit: false });
+  const nextFor = (url: string) => () => ({ url, format: "module" });
 
-  it("loads a src/scripts/**/*.js file as a default string export", () => {
+  it("redirects a src/scripts/**/*.js import to a default-string-export data: URL", () => {
     const path = resolve("src/scripts/jxa/ping.js");
-    const result = scriptInlinerNodeHooks().load(pathToFileURL(path).href, {}, next);
-    expect(result.format).toBe("module");
+    const result = scriptInlinerNodeHooks().resolve(
+      "./ping.js",
+      {},
+      nextFor(pathToFileURL(path).href),
+    );
     expect(result.shortCircuit).toBe(true);
-    const match = String(result.source).match(/^export default ([\s\S]+);$/);
+    expect(result.format).toBe("module");
+    const prefix = "data:text/javascript;charset=utf-8,";
+    expect(result.url.startsWith(prefix)).toBe(true);
+    const source = decodeURIComponent(result.url.slice(prefix.length));
+    const match = source.match(/^export default ([\s\S]+);$/);
     expect(JSON.parse((match as RegExpMatchArray)[1] as string)).toBe(readFileSync(path, "utf8"));
   });
 
-  it("passes every other module to the next hook", () => {
+  it("passes every other module through unchanged", () => {
     const hooks = scriptInlinerNodeHooks();
     const other = pathToFileURL(resolve("src/scripts/scriptLoader.ts")).href;
-    expect(hooks.load(other, {}, next).source).toBe("NEXT");
-    expect(hooks.load("node:fs", {}, next).source).toBe("NEXT");
+    expect(hooks.resolve("./scriptLoader.js", {}, nextFor(other)).url).toBe(other);
+    expect(hooks.resolve("node:fs", {}, nextFor("node:fs")).url).toBe("node:fs");
   });
 });
