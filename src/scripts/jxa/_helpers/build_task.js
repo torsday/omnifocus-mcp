@@ -233,8 +233,9 @@ function buildTask(task) {
 // and the generated _types/omnifocus.d.ts), so `task.available()` and
 // `task.effectivelyAvailable()` throw "Can't convert types." The old code
 // swallowed that and reported every task as unavailable. Derive it instead
-// from sdef-declared properties, following OmniFocus's own "Available"
-// semantics (the OmniJS transport reads OF's computed `taskStatus`):
+// from sdef-declared properties. The result matches OF's own
+// `numberOfAvailableTasks()` counts; it differs from OmniJS `taskStatus` for
+// action groups and on-hold tags (both noted below):
 //
 //   available = not blocked (an action group counts as unblocked when it has
 //               an available child — see below)
