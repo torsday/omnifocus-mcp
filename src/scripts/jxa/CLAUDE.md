@@ -61,7 +61,7 @@ Two harnesses, very different:
 1. **`src/adapter/jxa/JxaTransport.test.ts` — bridge-mock pattern.** Pass a `spawner` that returns canned stdout. Tests assert which script was invoked with which args. Use this for handler / shape coverage; no JXA actually runs.
 2. **`src/adapter/jxa/sandbox/` — sandboxed JS-eval harness.** Loads scripts and runs them against a JavaScriptCore-compatible mock of the OmniFocus DOM. Use this when you want to exercise the script's own logic (filter conditions, error mapping) without spawning `osascript`. Reference: commit `72d659d` and #723.
 
-The live integration suite (`*.integration.test.ts`, gated by `OMNIFOCUS_INTEGRATION=1`) only runs on `mac-local`. Don't add tests there for logic that the sandbox can cover.
+The live integration suite (`tests/integration/`, gated by `OMNIFOCUS_INTEGRATION=1`) only runs on `mac-local`. Don't add tests there for logic that the sandbox can cover.
 
 ## When you change a script
 

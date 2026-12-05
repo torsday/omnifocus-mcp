@@ -56,7 +56,7 @@ import type { ScriptSpawner, SpawnResult } from "./scriptRunner.js";
 // The persistent runtime (JXA). Validated against real osascript by the #882
 // spike. `\n` sequences are escaped (`\\n`) so the emitted source carries the
 // two-char JS escape, not a literal newline. The integration test
-// (`persistentScriptRunner.integration.test.ts`) round-trips a script through
+// (`tests/integration/persistentScriptRunner.test.ts`) round-trips a script through
 // this exact source against real osascript, so any escaping regression fails
 // loudly there.
 // ---------------------------------------------------------------------------

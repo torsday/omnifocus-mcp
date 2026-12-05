@@ -77,9 +77,29 @@ if (!parsed.success) {
    - `pnpm lint` — zero errors
    - `pnpm test` — zero failures, under 10 seconds
    - `pnpm build` — single-file bundle produced
-   - If touching adapter behavior: `OMNIFOCUS_INTEGRATION=1 pnpm test:integration` against a live OF
+   - If touching adapter behavior: `OMNIFOCUS_INTEGRATION=1 pnpm test:integration` against a live OF (live tests live in `tests/integration/`; see [Where tests go](#where-tests-go))
 5. **Conventional Commits.** Follow [`commit.md`](https://github.com/torsday/llm_prompts/blob/main/commit.md). One concern per commit. Split multi-concern diffs.
 6. **Update the design.** If your change invalidates something in `DESIGN.md`, `SPEC.md`, or an ADR, update it in the same PR. A PR that diverges from its design doc is not ready to merge.
+
+## Where tests go
+
+| Tier | Where | Runs |
+| --- | --- | --- |
+| Unit | `*.test.ts` beside the code, or `tests/unit/` | `pnpm test`, CI on every PR |
+| Contract, chaos, scripts | `tests/contract/`, `tests/chaos/`, `tests/scripts/` | `pnpm test`, CI on every PR |
+| **Live** (real OmniFocus, `osascript`, EventKit) | **`tests/integration/` only** | `pnpm test:integration` with `OMNIFOCUS_INTEGRATION=1`, CI on the `macos-omnifocus` runner |
+
+CI's integration job runs `vitest run tests/integration --no-file-parallelism` (one file at a time: OmniFocus serializes Apple Events, and parallel files time each other out), so a live test anywhere else is never run: its env gate skips it under `pnpm test` and the collector never sees it under `pnpm test:integration`. It passes review while testing nothing (#1141, #1145). `pnpm lint` fails on any `*.integration.test.ts` outside `tests/integration/` (`scripts/verify-integration-tests-collected.ts`, which reads the collector roots from the `test:integration` script).
+
+A live test runs against the live database on the runner, so it must:
+
+- name everything it creates with the `mcp-fixture` prefix, so `scripts/clean-integration-db.js` sweeps what a killed run leaves behind (CI runs it before and after every integration job);
+- delete what it creates in `afterAll` / `finally`;
+- leave database-wide state alone. A test that must change it (the forecast tag, for one) takes a second opt-in on top of `OMNIFOCUS_INTEGRATION=1`, as `tests/integration/OmniJsTransport.forecast-tag.test.ts` does with `OMNIFOCUS_INTEGRATION_SETTINGS=1`, because the sweep cannot restore it.
+
+A live test that fails against the runner and can't be fixed in the same PR goes into quarantine rather than out of `tests/integration/`: `quarantineTest` for a single test, or `describe.skipIf(!RUN_QUARANTINED_LIVE_SUITE)` for a live-only suite whose tests share fixtures (`tests/lib/quarantine.ts`; process in [`docs/design/testing-and-ci.md`](./docs/design/testing-and-ci.md)). `pnpm test:integration:quarantine` runs them.
+
+Tests that need something the runner lacks (`tests/integration/calendarBridge.test.ts` needs the Swift bridge built and Calendar access) keep their own opt-in env var and are collected but skipped in CI.
 
 ## Token-cost regression gate
 

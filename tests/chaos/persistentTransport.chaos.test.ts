@@ -5,7 +5,7 @@
  * persistent child (`tests/lib/fakePersistentChild.ts`) so the assertions are
  * deterministic and run in CI on any platform — no `osascript`. The real
  * osascript runtime and its memory ceiling are validated in
- * `src/adapter/jxa/persistentScriptRunner.integration.test.ts`.
+ * `tests/integration/persistentScriptRunner.test.ts`.
  *
  * @see src/adapter/jxa/persistentScriptRunner.ts — the transport under test
  * @see tests/lib/fakePersistentChild.ts          — the framing-protocol fake

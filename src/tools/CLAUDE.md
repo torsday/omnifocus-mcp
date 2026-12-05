@@ -30,7 +30,7 @@ If your tool returns domain objects from a list/get, follow the envelope composi
 ## Testing tiers
 
 - **Unit** (`*.test.ts`) — `pnpm test`, mocked / in-memory adapter, runs in CI on every PR.
-- **Integration** (`*.integration.test.ts` under `src/adapter/jxa/`) — `pnpm test:integration` with `OMNIFOCUS_INTEGRATION=1`, runs only on `mac-local` against live OmniFocus.
+- **Integration** (`tests/integration/`) — `pnpm test:integration` with `OMNIFOCUS_INTEGRATION=1`, runs only on `mac-local` against live OmniFocus. Live tests anywhere else never run in CI; `pnpm lint` rejects an `*.integration.test.ts` outside it.
 - **Token-cost benchmark** (`tests/benchmark/token-cost/`) — proves wire-size changes against canonical workflows. Re-baseline with `pnpm bench:tokens -- --update` after intentional changes.
 
 ## Related
