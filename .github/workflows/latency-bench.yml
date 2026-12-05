@@ -1,16 +1,27 @@
 name: Latency benchmark
 
 # Per-PR latency scorecard (#941). Runs the latency benchmark suite against
-# the checked-in baseline; fails on ≥ 15% drift in any tracked field.
+# the checked-in baseline and reports per-workflow timings in the job summary.
 #
-# **Non-required** until baseline stability is established. See
-# `tests/benchmark/latency/README.md` § "CI promotion path" for the
-# promotion criteria. Until then this job exits 0 on drift so PRs are not
-# blocked — the drift is recorded in the job summary for reviewer visibility.
+# Three outcomes, kept distinct (#1143):
+#   - bench ran, no drift          → green
+#   - bench ran, drift ≥ 15%       → green with a 🟡 summary (advisory, below)
+#   - bench crashed / workflow erred → RED. No timings means no measurement;
+#     this used to report green, and the bench crashed unnoticed for weeks.
+#
+# **Non-required, and drift is advisory**, until the baseline has held for a
+# week of unrelated PR traffic. See `tests/benchmark/latency/README.md`
+# § "CI promotion path" for the criteria and for why the check is not yet
+# required.
 #
 # Unlike token-cost-bench, there is no `bench: regression-allowed` label
-# gate yet: the job is not required, so allowlisting individual PRs has no
+# gate yet: drift does not block, so allowlisting individual PRs has no
 # meaning at this stage. Re-introduce the gate when promoting to required.
+#
+# Side effects: the bench drives the live OmniFocus on the self-hosted
+# runner. Everything it creates carries the `mcp-fixture:` prefix
+# (tests/benchmark/latency/fixtureGuard.ts), and the sweep steps below
+# delete it before and after the run, pass or fail.
 
 on:
   pull_request:
@@ -36,8 +47,11 @@ concurrency:
 jobs:
   bench:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macos]
-    timeout-minutes: 20
+    # Same runner and OmniFocus as the integration suite.
+    runs-on: [self-hosted, macos-omnifocus]
+    # Calls against the runner's live database can take minutes each (see the
+    # transport timeouts below); 45 leaves room for four workflows plus sweeps.
+    timeout-minutes: 45
     name: latency bench
     steps:
       - uses: actions/checkout@v7
@@ -48,31 +62,92 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
+      # Hermetic: runs every workflow through the fixture guard against an
+      # in-memory database, no OmniFocus. This job runs in parallel with the
+      # build, so without this step a PR that changes the shared workflows
+      # (tests/benchmark/token-cost/workflows/**) could write to the live
+      # database before the build's copy of this test failed. A failure here
+      # stops the job before any step below talks to OmniFocus.
+      - name: Check the fixture guard before touching OmniFocus
+        id: guard
+        run: pnpm vitest run tests/benchmark/latency/fixtureGuard.test.ts
+
+      - name: Check macOS Automation permission
+        run: bash scripts/check-automation-permission.sh
+
+      - name: Sweep leftover fixtures
+        # A cancelled earlier run (bench or integration) can leave
+        # `mcp-fixture:` objects behind; start from a clean slate.
+        run: node scripts/clean-integration-db.js
+
       - name: Run latency benchmark
         id: bench
+        env:
+          # The bench measures how long calls take; it does not enforce the
+          # server's 30s / 45s transport timeouts. On the runner's live
+          # database some calls (tag_create, task_batch_create) exceeded
+          # those defaults, which turned the measurement into a crash
+          # (#1143). 2 minutes keeps a red run from holding the one shared
+          # runner for long: whole-database reads (task_list on the inbox,
+          # task_search scope=all) ran past even 3 minutes there.
+          OMNIFOCUS_JXA_TIMEOUT_MS: "120000"
+          OMNIFOCUS_OMNIJS_TIMEOUT_MS: "120000"
         run: |
           set +e
-          pnpm test:bench:latency
-          status=$?
+          pnpm bench:latency --snapshot-out "$RUNNER_TEMP/latency-snapshot.json" 2>&1 | tee "$RUNNER_TEMP/latency-bench.log"
+          status=${PIPESTATUS[0]}
           set -e
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
-      # Non-required — always exit 0, even on drift. Drift goes to the
-      # job summary so reviewers can eyeball it. Flip this to a hard
-      # fail once the baseline has stabilized; see README § promotion path.
-      - name: Apply non-required gate
+      # 0 = no drift, 2 = drift (advisory: summary only), anything else = the
+      # bench crashed or a workflow errored, which fails the job.
+      - name: Report timings and apply gate
+        if: always() && steps.bench.outcome != 'skipped'
         env:
           STATUS: ${{ steps.bench.outputs.status }}
         run: |
           {
             echo "## Latency benchmark"
             echo ""
-            if [ "$STATUS" = "0" ]; then
-              echo "✅ No drift beyond the 15% threshold."
-            else
-              echo "🟡 **Drift detected.** Bench is non-required; PR is not blocked. The drift breakdown is in the step log above."
-              echo ""
-              echo "If this PR is meant to change latency (e.g. #882-class work), re-baseline via \`pnpm bench:latency --update\` and include the diff."
-            fi
+            case "$STATUS" in
+              0) echo "✅ No drift beyond the 15% threshold." ;;
+              2)
+                echo "🟡 **Drift detected.** Drift is advisory while the bench is non-required; this PR is not blocked."
+                echo ""
+                echo "If this PR is meant to change latency (e.g. #882-class work), re-baseline from this run's \`latency-snapshot\` artifact or with \`pnpm bench:latency --update\`, and include the diff."
+                ;;
+              *) echo "❌ **The bench crashed or a workflow errored (exit ${STATUS:-none}).** Timings below cover only the workflows that finished; no snapshot was written." ;;
+            esac
+            echo ""
+            echo "<details><summary>Bench output</summary>"
+            echo ""
+            echo '```text'
+            tail -n 200 "$RUNNER_TEMP/latency-bench.log" 2>/dev/null || echo "(no output captured)"
+            echo '```'
+            echo ""
+            echo "</details>"
           } >> "$GITHUB_STEP_SUMMARY"
-          exit 0
+          case "$STATUS" in
+            0|2) exit 0 ;;
+            *)
+              echo "::error title=Latency bench crashed::exit ${STATUS:-none}: the bench crashed or a workflow errored. See the step log above."
+              exit 1
+              ;;
+          esac
+
+      - name: Upload this run's snapshot
+        # Written only when every workflow ran; download it to re-baseline.
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: latency-snapshot
+          path: ${{ runner.temp }}/latency-snapshot.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Sweep fixtures
+        # Runs even when the bench crashed or was cancelled, so it still
+        # cleans up; but not when the guard check failed, because then
+        # nothing touched OmniFocus and this job must not either.
+        if: always() && steps.guard.outcome == 'success'
+        run: node scripts/clean-integration-db.js

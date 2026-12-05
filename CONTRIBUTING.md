@@ -93,7 +93,7 @@ CI's integration job runs `vitest run tests/integration --no-file-parallelism` (
 
 A live test runs against the live database on the runner, so it must:
 
-- name everything it creates with the `mcp-fixture` prefix, so `scripts/clean-integration-db.js` sweeps what a killed run leaves behind (CI runs it before and after every integration job);
+- name everything it creates with the exact `mcp-fixture:` prefix (colon included, case-sensitive), so `scripts/clean-integration-db.js` sweeps what a killed run leaves behind (CI runs it before and after every integration job);
 - delete what it creates in `afterAll` / `finally`;
 - leave database-wide state alone. A test that must change it (the forecast tag, for one) takes a second opt-in on top of `OMNIFOCUS_INTEGRATION=1`, as `tests/integration/OmniJsTransport.forecast-tag.test.ts` does with `OMNIFOCUS_INTEGRATION_SETTINGS=1`, because the sweep cannot restore it.
 

@@ -27,14 +27,12 @@ import { spawnSync } from "node:child_process";
 // Helpers
 // ---------------------------------------------------------------------------
 
+// Every fixture, seeded or created by a test, starts with exactly this prefix,
+// colon included and case-sensitive. The contract harness's sandbox folder is
+// `mcp-fixture:sandbox-<runId>` (tests/contract/adapter.contract.ts). `--clean`
+// matches nothing looser: deleting a folder or project deletes its contents,
+// so a colon-less match could take a real folder with it (#1143).
 const FIXTURE_PREFIX = "mcp-fixture:";
-// The contract harness's sandbox mode (tests/contract/adapter.contract.ts)
-// names its per-run folder `${prefix}-${runId}` where prefix defaults to
-// "mcp-fixture" — i.e. `mcp-fixture-<runId>` with a hyphen, not a colon.
-// `--clean` must wipe both shapes so harness residue doesn't accumulate
-// unbounded across runs (45 stale folders observed on the runner before
-// #960's cleanup). Both shapes share the literal `mcp-fixture` prefix.
-const FIXTURE_PREFIX_BASE = "mcp-fixture";
 const args = process.argv.slice(2);
 const cleanFirst = args.includes("--clean");
 
@@ -134,7 +132,6 @@ const seedOmniJs = `
   "use strict";
 
   const PREFIX = ${JSON.stringify(FIXTURE_PREFIX)};
-  const PREFIX_BASE = ${JSON.stringify(FIXTURE_PREFIX_BASE)};
   const cleanFirst = ${JSON.stringify(cleanFirst)};
   const created = { tags: [], folders: [], projects: [], tasks: [] };
   const skipped = { tags: 0, folders: 0, projects: 0, tasks: 0 };
@@ -153,8 +150,7 @@ const seedOmniJs = `
     return null;
   };
 
-  // Clean pass — wipe both seed-owned ("mcp-fixture:") and harness-owned
-  // ("mcp-fixture-<runId>") items by matching the shared base prefix.
+  // Clean pass — wipe every "mcp-fixture:" item, seed-owned or harness-owned.
   // Projects before folders so OF doesn't orphan project contents.
   //
   // Same zombie-reference hazard as the \`findIn\` helper above (#962):
@@ -165,7 +161,7 @@ const seedOmniJs = `
   // so it doesn't need our delete call. See #975.
   const tryDelete = (obj) => {
     try {
-      if (obj.name && obj.name.startsWith(PREFIX_BASE)) deleteObject(obj);
+      if (typeof obj.name === "string" && obj.name.startsWith(PREFIX)) deleteObject(obj);
     } catch (_) {
       // Zombie reference (parent's delete cascaded it). Already gone.
     }
