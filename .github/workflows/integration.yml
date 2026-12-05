@@ -244,7 +244,7 @@ jobs:
 
       - name: Clean up fixtures
         # `if: always()` is the whole point (#1101). The sandbox harness
-        # bulk-deletes its own `mcp-fixture-<runId>` folder in `afterAll`,
+        # bulk-deletes its own `mcp-fixture:sandbox-<runId>` folder in `afterAll`,
         # but a killed suite (timeout, job cancel, crash) skips that teardown
         # and leaves the fixture tree in the live database — which is how a
         # ~60-object sandbox tree survived a cancelled release-pipeline run.

@@ -14,7 +14,7 @@
  * **State safety:** the suite snapshots the user's current forecast tag in
  * `beforeAll` and restores it in `afterAll`, and deletes the fixture tag it
  * creates. That restore is the only thing protecting the setting: the forecast
- * tag is database-wide state outside the `mcp-fixture` namespace, which the
+ * tag is database-wide state outside the `mcp-fixture:` namespace, which the
  * cleanup sweep cannot put back. A run killed between the first set and the
  * restore (job timeout, `cancel-in-progress` on a new push) leaves the forecast
  * tag pointing at the fixture tag, and the sweep then deletes that tag. Hence
@@ -40,7 +40,7 @@ describe.skipIf(!INTEGRATION)("forecast-tag composite — integration", () => {
 
   beforeAll(async () => {
     original = await router.getForecastTagWithName();
-    fixtureTagId = await router.createTag({ name: "mcp-fixture-forecast-tag" });
+    fixtureTagId = await router.createTag({ name: "mcp-fixture:forecast-tag" });
   });
 
   afterAll(async () => {
@@ -60,7 +60,7 @@ describe.skipIf(!INTEGRATION)("forecast-tag composite — integration", () => {
     // tag's name alongside its id, eliminating the separate JXA getTag spawn.
     const result = await router.setForecastTagWithName(fixtureTagId);
     expect(result.tagId).toBe(fixtureTagId);
-    expect(result.name).toBe("mcp-fixture-forecast-tag");
+    expect(result.name).toBe("mcp-fixture:forecast-tag");
   });
 
   it("getForecastTagWithName reads back the persisted forecast tag (real round-trip)", async () => {
@@ -71,7 +71,7 @@ describe.skipIf(!INTEGRATION)("forecast-tag composite — integration", () => {
     await router.setForecastTagWithName(fixtureTagId);
     const result = await router.getForecastTagWithName();
     expect(result.tagId).toBe(fixtureTagId);
-    expect(result.name).toBe("mcp-fixture-forecast-tag");
+    expect(result.name).toBe("mcp-fixture:forecast-tag");
   });
 
   it("setForecastTagWithName(null) clears and reads back null in one round-trip each", async () => {

@@ -151,7 +151,7 @@ const SCRIPTS: ScriptEntry[] = [
   {
     file: "clean-integration-db.js",
     description:
-      "Delete every mcp-fixture* item from a live OmniFocus (no re-seed). Safety net for killed suites that skip afterAll teardown; runs as test:integration's posttest hook and the CI if:always() cleanup step.",
+      "Delete every mcp-fixture: item from a live OmniFocus (no re-seed). Safety net for killed suites that skip afterAll teardown; runs as test:integration's posttest hook and the CI if:always() cleanup step.",
     usage: "node scripts/clean-integration-db.js [--dry-run]",
     group: "integration",
   },

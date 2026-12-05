@@ -47,7 +47,7 @@ if (!INTEGRATION) {
   runAdapterContract("TransportRouter (live OmniFocus)", {
     createAdapter: () => router,
     sandbox: {
-      prefix: "mcp-fixture",
+      prefix: "mcp-fixture:",
       // Per-test sub-folder isolation (#957). Each test gets a fresh
       // sub-folder under the suite sandbox so accumulated state from
       // earlier tests can't bleed into this one's assertions. Inbox
