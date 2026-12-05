@@ -19,7 +19,7 @@ name: Latency benchmark
 # meaning at this stage. Re-introduce the gate when promoting to required.
 #
 # Side effects: the bench drives the live OmniFocus on the self-hosted
-# runner. Everything it creates carries the `mcp-fixture` prefix
+# runner. Everything it creates carries the `mcp-fixture:` prefix
 # (tests/benchmark/latency/fixtureGuard.ts), and the sweep steps below
 # delete it before and after the run, pass or fail.
 
@@ -62,12 +62,22 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
+      # Hermetic: runs every workflow through the fixture guard against an
+      # in-memory database, no OmniFocus. This job runs in parallel with the
+      # build, so without this step a PR that changes the shared workflows
+      # (tests/benchmark/token-cost/workflows/**) could write to the live
+      # database before the build's copy of this test failed. A failure here
+      # stops the job before any step below talks to OmniFocus.
+      - name: Check the fixture guard before touching OmniFocus
+        id: guard
+        run: pnpm vitest run tests/benchmark/latency/fixtureGuard.test.ts
+
       - name: Check macOS Automation permission
         run: bash scripts/check-automation-permission.sh
 
       - name: Sweep leftover fixtures
         # A cancelled earlier run (bench or integration) can leave
-        # `mcp-fixture` objects behind; start from a clean slate.
+        # `mcp-fixture:` objects behind; start from a clean slate.
         run: node scripts/clean-integration-db.js
 
       - name: Run latency benchmark
@@ -136,6 +146,8 @@ jobs:
           retention-days: 30
 
       - name: Sweep fixtures
-        # `if: always()` so a crashed or cancelled bench still cleans up.
-        if: always()
+        # Runs even when the bench crashed or was cancelled, so it still
+        # cleans up; but not when the guard check failed, because then
+        # nothing touched OmniFocus and this job must not either.
+        if: always() && steps.guard.outcome == 'success'
         run: node scripts/clean-integration-db.js
