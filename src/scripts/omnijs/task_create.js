@@ -141,8 +141,14 @@
       dropped: task.dropped ?? false,
       droppedAt: isoOrNull(task.dropDate),
       // `available` and `blocked` reflect computed task state. OmniJS exposes
-      // `taskStatus` rather than separate `available`/`blocked`; map it.
-      available: task.taskStatus === Task.Status.Available,
+      // `taskStatus` rather than separate `available`/`blocked`; map it the
+      // way perspective_evaluate.js does. Next, DueSoon and Overdue are
+      // refinements of Available, so all four count as available (#1144).
+      available:
+        task.taskStatus === Task.Status.Available ||
+        task.taskStatus === Task.Status.Next ||
+        task.taskStatus === Task.Status.DueSoon ||
+        task.taskStatus === Task.Status.Overdue,
       blocked: task.taskStatus === Task.Status.Blocked,
       sequential: task.sequential ?? false,
       completedByChildren: task.completedByChildren ?? false,
