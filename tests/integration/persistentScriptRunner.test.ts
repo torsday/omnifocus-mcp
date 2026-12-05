@@ -9,14 +9,14 @@
  * pure transport-mechanism check.
  *
  * Run with:
- *   OMNIFOCUS_INTEGRATION=1 pnpm test src/adapter/jxa/persistentScriptRunner.integration.test.ts
+ *   OMNIFOCUS_INTEGRATION=1 pnpm vitest run tests/integration/persistentScriptRunner.test.ts
  *
  * @see src/adapter/jxa/persistentScriptRunner.test.ts — deterministic unit tests
  */
 
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { createPersistentJxaTransport } from "./persistentScriptRunner.js";
+import { createPersistentJxaTransport } from "../../src/adapter/jxa/persistentScriptRunner.js";
 
 const RUN = process.env.OMNIFOCUS_INTEGRATION === "1" && process.platform === "darwin";
 

@@ -3,7 +3,7 @@
  *
  * All tests use a fake spawner that returns pre-shaped JSON, so no `osascript`
  * binary is required. Integration tests against a live OmniFocus instance are
- * in JxaTransport.projects.integration.test.ts and gated behind
+ * in tests/integration/JxaTransport.projects.test.ts and gated behind
  * `OMNIFOCUS_INTEGRATION=1`.
  *
  * @see src/adapter/jxa/JxaTransport.ts — implementation

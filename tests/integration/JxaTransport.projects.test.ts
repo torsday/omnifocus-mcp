@@ -5,6 +5,11 @@
  * `OMNIFOCUS_INTEGRATION=1` environment variable. They exercise real JXA
  * calls via `osascript` rather than a mocked spawner.
  *
+ * Every object is named with the `mcp-fixture:` prefix, so if the suite dies
+ * before `afterAll`, `scripts/clean-integration-db.js` (run by CI after every
+ * integration job) sweeps what it left. Moved here from `src/` in #1145; the
+ * old `__mcp_test_*` names were invisible to that sweep.
+ *
  * Run with:
  *   OMNIFOCUS_INTEGRATION=1 pnpm test:integration
  *
@@ -12,8 +17,8 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ProjectId } from "../../domain/ids.js";
-import { JxaTransport } from "./JxaTransport.js";
+import { JxaTransport } from "../../src/adapter/jxa/JxaTransport.js";
+import type { ProjectId } from "../../src/domain/ids.js";
 
 const INTEGRATION = process.env.OMNIFOCUS_INTEGRATION === "1";
 
@@ -22,7 +27,7 @@ describe.skipIf(!INTEGRATION)("JxaTransport — project integration", () => {
   let createdProjectId: ProjectId;
 
   beforeAll(async () => {
-    createdProjectId = await t.createProject({ name: "__mcp_test_project__" });
+    createdProjectId = await t.createProject({ name: "mcp-fixture:jxa_project" });
   });
 
   afterAll(async () => {
@@ -41,7 +46,7 @@ describe.skipIf(!INTEGRATION)("JxaTransport — project integration", () => {
   it("getProject returns the created project", async () => {
     const project = await t.getProject(createdProjectId);
     expect(project.id).toBe(createdProjectId);
-    expect(project.name).toBe("__mcp_test_project__");
+    expect(project.name).toBe("mcp-fixture:jxa_project");
     expect(project.status).toBe("active");
   });
 
@@ -49,13 +54,13 @@ describe.skipIf(!INTEGRATION)("JxaTransport — project integration", () => {
     const projects = await t.listProjects();
     const found = projects.find((p) => p.id === createdProjectId);
     expect(found).toBeDefined();
-    expect(found?.name).toBe("__mcp_test_project__");
+    expect(found?.name).toBe("mcp-fixture:jxa_project");
   });
 
   it("updateProject renames the project", async () => {
-    await t.updateProject(createdProjectId, { name: "__mcp_test_project_renamed__" });
+    await t.updateProject(createdProjectId, { name: "mcp-fixture:jxa_project_renamed" });
     const project = await t.getProject(createdProjectId);
-    expect(project.name).toBe("__mcp_test_project_renamed__");
+    expect(project.name).toBe("mcp-fixture:jxa_project_renamed");
   });
 
   it("markProjectReviewed does not throw", async () => {
@@ -73,7 +78,7 @@ describe.skipIf(!INTEGRATION)("JxaTransport — project integration", () => {
     // drop/delete tests that follow (completed and dropped are exclusive states).
     let tmpId: ProjectId | undefined;
     try {
-      tmpId = await t.createProject({ name: "__mcp_test_complete_project__" });
+      tmpId = await t.createProject({ name: "mcp-fixture:jxa_complete_project" });
       await t.completeProject(tmpId);
       const project = await t.getProject(tmpId);
       expect(project.status).toBe("completed");

@@ -12,10 +12,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { BuiltinPerspectiveId } from "../../domain/perspective.js";
-import { BUILTIN_PERSPECTIVE_IDS } from "../../domain/perspective.js";
-import { ScriptError } from "../../errors/index.js";
-import { JxaTransport } from "./JxaTransport.js";
+import { JxaTransport } from "../../src/adapter/jxa/JxaTransport.js";
+import type { BuiltinPerspectiveId } from "../../src/domain/perspective.js";
+import { BUILTIN_PERSPECTIVE_IDS } from "../../src/domain/perspective.js";
+import { ScriptError } from "../../src/errors/index.js";
 
 const INTEGRATION = process.env.OMNIFOCUS_INTEGRATION === "1";
 

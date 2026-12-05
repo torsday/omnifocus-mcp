@@ -5,6 +5,11 @@
  * `OMNIFOCUS_INTEGRATION=1` environment variable. They exercise real JXA
  * calls via `osascript` rather than a mocked spawner.
  *
+ * Every object is named with the `mcp-fixture:` prefix, so if the suite dies
+ * before `afterAll`, `scripts/clean-integration-db.js` (run by CI after every
+ * integration job) sweeps what it left. Moved here from `src/` in #1145; the
+ * old `__mcp_test_*` names were invisible to that sweep.
+ *
  * Run with:
  *   OMNIFOCUS_INTEGRATION=1 pnpm test:integration
  *
@@ -12,8 +17,8 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ProjectId, TagId, TaskId } from "../../domain/ids.js";
-import { JxaTransport } from "./JxaTransport.js";
+import { JxaTransport } from "../../src/adapter/jxa/JxaTransport.js";
+import type { ProjectId, TagId, TaskId } from "../../src/domain/ids.js";
 
 const INTEGRATION = process.env.OMNIFOCUS_INTEGRATION === "1";
 
@@ -22,7 +27,7 @@ describe.skipIf(!INTEGRATION)("JxaTransport — task integration", () => {
   let createdTaskId: TaskId;
 
   beforeAll(async () => {
-    createdTaskId = await t.createTask({ name: "__mcp_test_task__" });
+    createdTaskId = await t.createTask({ name: "mcp-fixture:jxa_task" });
   });
 
   afterAll(async () => {
@@ -41,7 +46,7 @@ describe.skipIf(!INTEGRATION)("JxaTransport — task integration", () => {
   it("getTask returns the created task", async () => {
     const task = await t.getTask(createdTaskId);
     expect(task.id).toBe(createdTaskId);
-    expect(task.name).toBe("__mcp_test_task__");
+    expect(task.name).toBe("mcp-fixture:jxa_task");
     expect(task.completed).toBe(false);
   });
 
@@ -49,7 +54,7 @@ describe.skipIf(!INTEGRATION)("JxaTransport — task integration", () => {
     const tasks = await t.listTasks({});
     const found = tasks.find((task) => task.id === createdTaskId);
     expect(found).toBeDefined();
-    expect(found?.name).toBe("__mcp_test_task__");
+    expect(found?.name).toBe("mcp-fixture:jxa_task");
   });
 
   it("getTasksMany returns the created task by id", async () => {
@@ -59,9 +64,9 @@ describe.skipIf(!INTEGRATION)("JxaTransport — task integration", () => {
   });
 
   it("updateTask renames the task", async () => {
-    await t.updateTask(createdTaskId, { name: "__mcp_test_task_renamed__" });
+    await t.updateTask(createdTaskId, { name: "mcp-fixture:jxa_task_renamed" });
     const task = await t.getTask(createdTaskId);
-    expect(task.name).toBe("__mcp_test_task_renamed__");
+    expect(task.name).toBe("mcp-fixture:jxa_task_renamed");
   });
 
   it("updateTask sets flagged", async () => {
@@ -98,7 +103,7 @@ describe.skipIf(!INTEGRATION)("JxaTransport — task integration", () => {
     // Create a short-lived target project, move the task into it, then clean up.
     let targetProjectId: ProjectId | undefined;
     try {
-      targetProjectId = await t.createProject({ name: "__mcp_test_move_target__" });
+      targetProjectId = await t.createProject({ name: "mcp-fixture:jxa_move_target" });
       await t.moveTask(createdTaskId, { projectId: targetProjectId });
       const task = await t.getTask(createdTaskId);
       expect(task.projectId).toBe(targetProjectId);
@@ -143,9 +148,9 @@ describe.skipIf(!INTEGRATION)("JxaTransport — task tag persistence (#716)", ()
   let tagBId = "" as TagId;
 
   beforeAll(async () => {
-    taskId = await t.createTask({ name: "__mcp_test_task_716__" });
-    tagAId = await t.createTag({ name: "__mcp_test_tag_a_716__" });
-    tagBId = await t.createTag({ name: "__mcp_test_tag_b_716__" });
+    taskId = await t.createTask({ name: "mcp-fixture:jxa_task_716" });
+    tagAId = await t.createTag({ name: "mcp-fixture:jxa_tag_a_716" });
+    tagBId = await t.createTag({ name: "mcp-fixture:jxa_tag_b_716" });
   });
 
   afterAll(async () => {

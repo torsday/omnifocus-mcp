@@ -15,7 +15,7 @@
  *
  *   pnpm build:calendar-bridge   # build the Swift binary first
  *   OMNIFOCUS_INTEGRATION_CALENDAR=1 pnpm vitest run \
- *     src/bridge/calendarBridge.integration.test.ts
+ *     tests/integration/calendarBridge.test.ts
  *
  * On first run macOS will prompt for Calendar access; the test asserts
  * `permission === "granted"` so that prompt path is exercised end-to-end.
@@ -25,7 +25,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { CalendarBridge } from "./calendarBridge.js";
+import { CalendarBridge } from "../../src/bridge/calendarBridge.js";
 
 const enabled = Boolean(process.env.OMNIFOCUS_INTEGRATION_CALENDAR);
 

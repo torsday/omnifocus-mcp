@@ -6,24 +6,32 @@
  * fixture tag routes to JXA. Both transports are exercised through a real
  * {@link TransportRouter}, so this is the live round-trip the AC calls for.
  *
- * Gated behind `OMNIFOCUS_INTEGRATION=1`; requires a running OmniFocus.
+ * Requires a running OmniFocus. Gated behind `OMNIFOCUS_INTEGRATION=1`
+ * **and** `OMNIFOCUS_INTEGRATION_SETTINGS=1`, so CI collects it but skips it.
  * Run with:
- *   OMNIFOCUS_INTEGRATION=1 pnpm test:integration
+ *   OMNIFOCUS_INTEGRATION=1 OMNIFOCUS_INTEGRATION_SETTINGS=1 pnpm test:integration
  *
  * **State safety:** the suite snapshots the user's current forecast tag in
  * `beforeAll` and restores it in `afterAll`, and deletes the fixture tag it
- * creates — the database is left exactly as it was found.
+ * creates. That restore is the only thing protecting the setting: the forecast
+ * tag is database-wide state outside the `mcp-fixture` namespace, which the
+ * cleanup sweep cannot put back. A run killed between the first set and the
+ * restore (job timeout, `cancel-in-progress` on a new push) leaves the forecast
+ * tag pointing at the fixture tag, and the sweep then deletes that tag. Hence
+ * the second opt-in: run it by hand, not on every CI integration run (#1145).
  *
  * @see src/adapter/inMemory/InMemoryAdapter.test.ts — hermetic contract tests
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { TagId } from "../../domain/ids.js";
-import { JxaTransport } from "../jxa/JxaTransport.js";
-import { TransportRouter } from "../router.js";
-import { OmniJsTransport } from "./OmniJsTransport.js";
+import { JxaTransport } from "../../src/adapter/jxa/JxaTransport.js";
+import { OmniJsTransport } from "../../src/adapter/omnijs/OmniJsTransport.js";
+import { TransportRouter } from "../../src/adapter/router.js";
+import type { TagId } from "../../src/domain/ids.js";
 
-const INTEGRATION = process.env.OMNIFOCUS_INTEGRATION === "1";
+// Changes a database-wide setting; see "State safety" above.
+const INTEGRATION =
+  process.env.OMNIFOCUS_INTEGRATION === "1" && process.env.OMNIFOCUS_INTEGRATION_SETTINGS === "1";
 
 describe.skipIf(!INTEGRATION)("forecast-tag composite — integration", () => {
   const router = TransportRouter.fromTransports(new JxaTransport(), new OmniJsTransport());

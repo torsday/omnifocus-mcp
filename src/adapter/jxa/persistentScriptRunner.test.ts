@@ -6,7 +6,7 @@
  * exposes failure-mode triggers, so FIFO serialization, crash recovery,
  * per-call timeout, error passthrough, and telemetry are all exercised in CI
  * on any platform. The real runtime source is validated separately against
- * `osascript` in `persistentScriptRunner.integration.test.ts`.
+ * `osascript` in `tests/integration/persistentScriptRunner.test.ts`.
  */
 
 import type { ChildProcess } from "node:child_process";
@@ -258,7 +258,7 @@ describe("persistent runtime dispatch — single execution per script shape", ()
   // is plain JS — so its semantics (one execution per call, both shapes) are
   // pinned here by evaluating it in Node. The osascript-specific behavior
   // (run-leak to global, fd-3 framing) is covered against the real binary in
-  // persistentScriptRunner.integration.test.ts.
+  // tests/integration/persistentScriptRunner.test.ts.
   type Dispatch = (script: string, arg: string) => unknown;
 
   function extractDispatch(): Dispatch {
