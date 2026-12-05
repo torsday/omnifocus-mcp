@@ -104,6 +104,7 @@ Omitted when at default; pass `verbose: true` to receive the full shape.
 | `dropped` | `false` | |
 | `droppedAt` | `null` | |
 | `available` | `true` | Most active tasks are available; non-default = blocked or deferred. |
+| `availabilityUnknown` | `false` | JXA only. Present (as `true`) when a read failed and `available: false` is a fail-closed default. Returned with `available` under `fields` projection. |
 | `blocked` | `false` | |
 | `sequential` | `false` | Parallel is the OF default. |
 | `completedByChildren` | `false` | |
