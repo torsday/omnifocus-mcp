@@ -91,7 +91,7 @@ Status quo plus a CI check that fails when any pair of `buildTask` copies diverg
 
 - Reading a consumer script source no longer shows the full code that runs. The reader has to follow `// @inline` directives to the helper file. Mitigated by short, descriptive helper paths and a one-line comment at the top of each consumer.
 - The `_helpers/` directory matches `SCRIPTS_RE` and is therefore picked up by the loader as a default-string-export module too. Harmless because nothing imports them by path — but documented as a convention so it isn't tripped over.
-- Behavior changes during reconciliation must be enumerated and reviewed. The first migration ([#686](https://github.com/torsday/omnifocus-mcp/issues/686)) merges 8 `buildTask` copies into one canonical version, with the `effectiveAvailability` flag preserving the only intentional semantic split.
+- Behavior changes during reconciliation must be enumerated and reviewed. The first migration ([#686](https://github.com/torsday/omnifocus-mcp/issues/686)) merges 8 `buildTask` copies into one canonical version, with the `effectiveAvailability` flag preserving the only intentional semantic split. _(Update, #1133: that split is gone; see the note on the options-argument example above.)_
 
 ### Risks
 
