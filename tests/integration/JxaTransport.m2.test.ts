@@ -12,10 +12,11 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { BuiltinPerspectiveId } from "../../domain/perspective.js";
-import { BUILTIN_PERSPECTIVE_IDS } from "../../domain/perspective.js";
-import { ScriptError } from "../../errors/index.js";
-import { JxaTransport } from "./JxaTransport.js";
+import { JxaTransport } from "../../src/adapter/jxa/JxaTransport.js";
+import type { BuiltinPerspectiveId } from "../../src/domain/perspective.js";
+import { BUILTIN_PERSPECTIVE_IDS } from "../../src/domain/perspective.js";
+import { ScriptError } from "../../src/errors/index.js";
+import { RUN_QUARANTINED_LIVE_SUITE } from "../lib/quarantine.js";
 
 const INTEGRATION = process.env.OMNIFOCUS_INTEGRATION === "1";
 
@@ -67,7 +68,10 @@ describe.skipIf(!INTEGRATION)("JxaTransport — perspective integration", () => 
   // evaluatePerspective (builtin)
   // -------------------------------------------------------------------------
 
-  describe("evaluatePerspective", () => {
+  // Quarantined (#1145): on the runner's live OmniFocus, evaluatePerspective
+  // returned no array for the Inbox perspective ("Cannot read properties of
+  // undefined (reading 'map')") and timed out (OFBusy) for Projects.
+  describe.skipIf(!RUN_QUARANTINED_LIVE_SUITE)("evaluatePerspective [quarantine]", () => {
     it("returns an array (possibly empty) for the Inbox perspective", async () => {
       const tasks = await t.evaluatePerspective("inbox" as BuiltinPerspectiveId);
       expect(Array.isArray(tasks)).toBe(true);
