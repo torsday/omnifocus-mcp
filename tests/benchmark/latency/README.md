@@ -55,22 +55,36 @@ drives **real** OmniFocus, and in CI that is the live database on the
 self-hosted `macos-omnifocus` runner (the one the integration suite
 uses). The token-cost workflows were written for an in-memory database,
 so the bench runs them behind a fixture guard
-([`fixtureGuard.ts`](./fixtureGuard.ts)) at the adapter seam:
+([`fixtureGuard.ts`](./fixtureGuard.ts)) at the adapter seam. It is an
+allowlist and fails closed:
 
-- everything a workflow creates (tasks, projects, tags, folders) is
-  named with the `mcp-fixture:bench ` prefix, which
-  `scripts/clean-integration-db.js` (`pnpm of:clean`) sweeps;
-- `weekly-review` only sees, and so only marks reviewed, projects with
-  that prefix. Without the guard it would mark every real project due
-  for review as reviewed.
+- reads pass through;
+- creates (tasks, projects, tags, folders) are named with the
+  `mcp-fixture:bench ` prefix, which `scripts/clean-integration-db.js`
+  (`pnpm of:clean`) sweeps, and the guard records every ID they return;
+- an update, complete, drop, move, delete, review, date or alarm call is
+  refused, by throwing before the adapter call, unless its target and
+  every object it references (project, parent, folder, tags) were recorded.
+  So `weekly-review` only marks the bench's own projects reviewed;
+- every other call (settings, sync, undo, perspectives, attachments,
+  windows, plugins, and any method added later) is refused;
+- fixtures stay out of the owner's Flagged and Forecast views: the guard
+  drops `flagged: true` and moves any due date to 2099-12-31. The write
+  takes the same script path, only the value differs. The shared workflows
+  keep their values, because token-cost measures bytes in memory.
 
-The transport calls are unchanged, so the timings are the real ones.
-[`fixtureGuard.test.ts`](./fixtureGuard.test.ts) runs every registered
-workflow through the guard against a seeded in-memory database and fails
-if a pre-existing object changes or a new one lacks the prefix.
+The transport calls it lets through are unchanged, so the timings are the
+real ones. [`fixtureGuard.test.ts`](./fixtureGuard.test.ts) runs every
+registered workflow through the guard against an in-memory database seeded
+with a "real" unflagged inbox task, a project due for review (in a folder,
+with a task), and a tag. It fails if any of them changes, if a fixture lacks
+the prefix or is flagged or due before 2099, or if a write to a non-fixture
+object gets through. **CI runs that test first**, in the bench job itself,
+and stops before any step that talks to OmniFocus if it fails.
 
 The harness does not delete what it creates. CI sweeps before and after
-every run (`if: always()`); after a local run, run `pnpm of:clean`.
+every run, pass or fail (unless the guard check failed, in which case
+nothing touched OmniFocus); after a local run, run `pnpm of:clean`.
 
 CI raises the transport timeouts for the bench to 2 minutes
 (`OMNIFOCUS_JXA_TIMEOUT_MS`, `OMNIFOCUS_OMNIJS_TIMEOUT_MS`): on the

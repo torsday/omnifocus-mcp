@@ -1,68 +1,248 @@
 /**
- * Fixture guard for the latency bench (#1143).
+ * Fixture guard for the latency bench (#1143). Fails closed.
  *
  * The bench drives the real OmniFocus on the self-hosted runner, which is the
- * same live database the integration suite uses. That suite stays out of the
- * maintainer's data by naming everything it creates with the `mcp-fixture`
- * prefix, so `scripts/clean-integration-db.js` can sweep it afterwards. The
+ * maintainer's live database (the integration suite uses it too). The
  * token-cost workflows the bench reuses were written for a hermetic
- * `InMemoryAdapter` and follow neither rule: left alone they would drop 20
- * tasks into the real inbox on every run, and `weekly-review` would mark every
- * real project that is due for review as reviewed.
+ * `InMemoryAdapter`: left alone they would drop tasks into the real inbox and
+ * `weekly-review` would mark every real project due for review as reviewed.
  *
- * This wrapper closes both gaps at the adapter seam, below the tool handlers,
- * so every transport call is still the real one being timed:
+ * This wrapper sits at the adapter seam, below the tool handlers, so every
+ * transport call it lets through is the real one being timed. It is an
+ * allowlist:
  *
- * - every create (task, batch of tasks, project, tag, folder) gets the
- *   {@link BENCH_FIXTURE_PREFIX} name prefix, which the cleanup sweep matches;
- * - `listProjectsDueForReview` drops projects without the prefix after the
- *   real JXA call returns, so the workflow only marks its own projects
- *   reviewed.
+ * - **Reads** ({@link READS}) pass through. `listProjectsDueForReview` is
+ *   narrowed to the bench's own projects after the real call returns.
+ * - **Creates** ({@link CREATES}) get the {@link BENCH_FIXTURE_PREFIX} name
+ *   prefix the cleanup sweep deletes, and every ID they return is recorded.
+ *   A create may only point at recorded objects (parent project, task,
+ *   folder or tag; attached tags).
+ * - **Writes** ({@link WRITES}) are refused, by throwing before the adapter
+ *   call, unless every object they target or reference was recorded.
+ * - **Everything else** (settings, sync, undo, perspectives, attachments,
+ *   windows, plugins, and any method added to the adapter later) is refused.
+ *
+ * It also keeps fixtures out of the owner's Flagged and Forecast views until
+ * the sweep runs: `flagged: true` is dropped and any due date is moved to
+ * {@link FAR_FUTURE_DUE}. The write still takes the same script path (a due
+ * date is still set), only the value changes. The shared workflows keep their
+ * values, because token-cost measures bytes and runs in memory.
  *
  * `fixtureGuard.test.ts` runs every registered workflow through this guard
- * against a seeded in-memory database and fails if any pre-existing object
- * changes or any new object lacks the prefix. Add a workflow, and that test
- * checks it too.
+ * against an in-memory database seeded with "real" objects, and CI runs that
+ * test before the bench touches OmniFocus.
  */
 
 import type { OmniFocusAdapter } from "../../../src/adapter/OmniFocusAdapter.js";
 
 /**
- * Name prefix for everything the bench creates. Starts with `mcp-fixture`, the
- * base the cleanup sweep (`scripts/clean-integration-db.js`) deletes.
+ * Name prefix for everything the bench creates. Starts with `mcp-fixture:`,
+ * the exact prefix the cleanup sweep (`scripts/clean-integration-db.js`)
+ * deletes.
  */
 export const BENCH_FIXTURE_PREFIX = "mcp-fixture:bench ";
 
-function withPrefix<T extends { name: string }>(input: T, prefix: string): T {
-  return input.name.startsWith(prefix) ? input : { ...input, name: `${prefix}${input.name}` };
+/** Due date given to fixtures in place of the workflow's: never in Forecast. */
+export const FAR_FUTURE_DUE = "2099-12-31T12:00:00.000Z";
+
+/** Thrown, before any adapter call, for a write the guard won't allow. */
+export class FixtureGuardRefusal extends Error {
+  override readonly name = "FixtureGuardRefusal";
 }
 
+type Method = keyof OmniFocusAdapter;
+
+/** Pure reads: passed through untouched. */
+export const READS: ReadonlySet<Method> = new Set<Method>([
+  "listTasks",
+  "getTask",
+  "getNoteHtml",
+  "getTasksMany",
+  "listProjects",
+  "getProject",
+  "getProjectsMany",
+  "listProjectsDueForReview",
+  "listTags",
+  "getTag",
+  "getTagsMany",
+  "listFolders",
+  "getFolder",
+  "listPerspectives",
+  "evaluatePerspective",
+  "evaluateCustomPerspective",
+  "evaluatePerspectiveRules",
+  "getCustomPerspective",
+  "searchTasks",
+  "getLastSync",
+  "getForecast",
+  "getForecastTagWithName",
+  "listAttachments",
+  "getWindowState",
+  "getChangesSince",
+]);
+
+/** Creates: prefixed, references checked, returned IDs recorded. */
+export const CREATES: ReadonlySet<Method> = new Set<Method>([
+  "createTask",
+  "batchCreateTasks",
+  "createProject",
+  "createTag",
+  "createFolder",
+]);
+
+/** Writes allowed only when every target and reference is a recorded fixture. */
+export const WRITES: ReadonlySet<Method> = new Set<Method>([
+  "updateTask",
+  "completeTask",
+  "uncompleteTask",
+  "dropTask",
+  "undropTask",
+  "deleteTask",
+  "moveTask",
+  "batchMoveTasks",
+  "batchUpdateTasks",
+  "batchCompleteTasks",
+  "batchUncompleteTasks",
+  "batchDeleteTasks",
+  "batchDropTasks",
+  "batchUndropTasks",
+  "reorderTask",
+  "setTaskAlarms",
+  "clearTaskAlarms",
+  "updateProject",
+  "completeProject",
+  "dropProject",
+  "batchCompleteProjects",
+  "batchDropProjects",
+  "moveProject",
+  "deleteProject",
+  "markProjectReviewed",
+  "setProjectReviewInterval",
+  "setProjectNextReviewDate",
+  "updateTag",
+  "deleteTag",
+  "updateFolder",
+  "deleteFolder",
+]);
+
+/** Input fields that point at another object, which must also be a fixture. */
+const REF_FIELDS = ["projectId", "parentId", "folderId"] as const;
+const REF_LIST_FIELDS = ["tagIds", "addTagIds", "removeTagIds"] as const;
+
+type Loose = Record<string, unknown>;
+
 /**
- * Wrap `adapter` so the bench only creates fixture-named objects and never
- * reviews a project it did not create. Every other method passes through.
+ * Wrap `adapter` so the bench can only create fixture-named objects and only
+ * write to objects it created. See the module comment for the rules.
  */
 export function guardFixtureWrites(
   adapter: OmniFocusAdapter,
   prefix: string = BENCH_FIXTURE_PREFIX,
 ): OmniFocusAdapter {
-  const overrides: Partial<OmniFocusAdapter> = {
-    createTask: (input) => adapter.createTask(withPrefix(input, prefix)),
-    batchCreateTasks: (inputs) =>
-      adapter.batchCreateTasks(inputs.map((input) => withPrefix(input, prefix))),
-    createProject: (input) => adapter.createProject(withPrefix(input, prefix)),
-    createTag: (input) => adapter.createTag(withPrefix(input, prefix)),
-    createFolder: (input) => adapter.createFolder(withPrefix(input, prefix)),
-    listProjectsDueForReview: async () =>
-      (await adapter.listProjectsDueForReview()).filter((p) => p.name.startsWith(prefix)),
+  const owned = new Set<string>();
+
+  const refuse = (method: string, why: string): never => {
+    throw new FixtureGuardRefusal(`fixture guard refused ${method}: ${why}`);
   };
+  const requireOwned = (method: string, id: unknown, role: string): void => {
+    if (typeof id !== "string" || !owned.has(id)) {
+      refuse(method, `${role} ${JSON.stringify(id)} is not a bench fixture`);
+    }
+  };
+  /** Every object an input or patch points at must be a fixture. */
+  const checkRefs = (method: string, input: unknown): void => {
+    if (input === null || typeof input !== "object") return;
+    const o = input as Loose;
+    for (const f of REF_FIELDS) {
+      // `null` means "root / none": no object is referenced.
+      if (o[f] !== undefined && o[f] !== null) requireOwned(method, o[f], f);
+    }
+    for (const f of REF_LIST_FIELDS) {
+      const list = o[f];
+      if (list === undefined) continue;
+      if (!Array.isArray(list)) refuse(method, `${f} is not a list`);
+      for (const id of list as unknown[]) requireOwned(method, id, f);
+    }
+  };
+  /** Keep a fixture out of the owner's Flagged and Forecast views. */
+  const hide = <T>(input: T): T => {
+    if (input === null || typeof input !== "object") return input;
+    const o = { ...(input as Loose) };
+    if (o.flagged === true) delete o.flagged;
+    if (typeof o.dueDate === "string") o.dueDate = FAR_FUTURE_DUE;
+    return o as T;
+  };
+  const named = <T extends { name: string }>(input: T): T =>
+    hide(input.name.startsWith(prefix) ? input : { ...input, name: `${prefix}${input.name}` });
+  const record = <T>(id: T): T => {
+    owned.add(String(id));
+    return id;
+  };
+
+  const creates: Partial<OmniFocusAdapter> = {
+    createTask: async (input) => {
+      checkRefs("createTask", input);
+      return record(await adapter.createTask(named(input)));
+    },
+    batchCreateTasks: async (inputs) => {
+      for (const input of inputs) checkRefs("batchCreateTasks", input);
+      const outcome = await adapter.batchCreateTasks(inputs.map(named));
+      for (const s of outcome.succeeded) record(s.value);
+      return outcome;
+    },
+    createProject: async (input) => {
+      checkRefs("createProject", input);
+      return record(await adapter.createProject(named(input)));
+    },
+    createTag: async (input) => {
+      checkRefs("createTag", input);
+      return record(await adapter.createTag(named(input)));
+    },
+    createFolder: async (input) => {
+      checkRefs("createFolder", input);
+      return record(await adapter.createFolder(named(input)));
+    },
+  };
+
+  /**
+   * Check a write's targets and references, and hide flags and due dates in
+   * any patch. Argument shapes: `(id, patch?)`, `(items[])` with
+   * `{ id, patch?, destination? }`, or `(id, destination)`.
+   */
+  const guardWrite = (method: Method, args: unknown[]): unknown[] => {
+    const [first, second, ...rest] = args;
+    if (Array.isArray(first)) {
+      const items = first.map((item: unknown) => {
+        if (item === null || typeof item !== "object") return refuse(method, "malformed item");
+        const it = item as Loose;
+        requireOwned(method, it.id, "target");
+        checkRefs(method, it.patch);
+        checkRefs(method, it.destination);
+        return it.patch === undefined ? it : { ...it, patch: hide(it.patch) };
+      });
+      return [items, second, ...rest];
+    }
+    requireOwned(method, first, "target");
+    checkRefs(method, second);
+    return [first, hide(second), ...rest];
+  };
+
   return new Proxy(adapter, {
     get(target, prop, _receiver) {
-      if (typeof prop === "string" && Object.hasOwn(overrides, prop)) {
-        return overrides[prop as keyof OmniFocusAdapter];
-      }
-      // Bind to the real adapter so class-private state keeps working.
       const value: unknown = Reflect.get(target, prop, target);
-      return typeof value === "function" ? value.bind(target) : value;
+      if (typeof prop !== "string" || typeof value !== "function") return value;
+      const method = prop as Method;
+      if (method === "listProjectsDueForReview") {
+        return async () =>
+          (await adapter.listProjectsDueForReview()).filter((p) => owned.has(p.id));
+      }
+      if (READS.has(method)) return value.bind(target);
+      if (CREATES.has(method)) return creates[method];
+      if (WRITES.has(method)) {
+        return (...args: unknown[]) =>
+          (value as (...a: unknown[]) => unknown).apply(target, guardWrite(method, args));
+      }
+      return () => refuse(prop, "not on the bench's allowlist");
     },
   });
 }

@@ -14,7 +14,7 @@
  * **Side effects:** unlike the token-cost harness (`InMemoryAdapter`,
  * no IO), this context drives real OmniFocus via `osascript`. Workflows
  * create real entities, so the adapter is wrapped in
- * {@link guardFixtureWrites}: everything created carries the `mcp-fixture`
+ * {@link guardFixtureWrites}: everything created carries the `mcp-fixture:`
  * prefix the cleanup sweep deletes. See `README.md` § "Side effects".
  */
 
