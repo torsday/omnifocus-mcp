@@ -33,7 +33,18 @@ interface FakeTask {
   [key: string]: unknown;
 }
 
-function buildEnv() {
+/** Unique sentinel objects mirroring OmniJS `Task.Status` (identity-compared). */
+const TaskStatus = {
+  Available: { label: "Available" },
+  Blocked: { label: "Blocked" },
+  Next: { label: "Next" },
+  DueSoon: { label: "DueSoon" },
+  Overdue: { label: "Overdue" },
+  Completed: { label: "Completed" },
+  Dropped: { label: "Dropped" },
+} as const;
+
+function buildEnv(taskStatus: unknown = TaskStatus.Available) {
   const created: FakeTask[] = [];
   // Mirrors the OmniJS Task surface task_create.js reads after construction.
   function Task(this: FakeTask, name: string, _position: unknown) {
@@ -50,7 +61,7 @@ function buildEnv() {
     this.completionDate = null;
     this.dropped = false;
     this.dropDate = null;
-    this.taskStatus = "available";
+    this.taskStatus = taskStatus;
     this.containingProject = null;
     this.parent = null;
     this.tags = [];
@@ -60,7 +71,7 @@ function buildEnv() {
     this.addTag = () => undefined;
     created.push(this);
   }
-  Task.Status = { Available: "available", Blocked: "blocked" };
+  Task.Status = TaskStatus;
   return {
     created,
     globals: {
@@ -97,5 +108,28 @@ describe("task_create.js — completedByChildren", () => {
     );
     expect(env.created[0]?.completedByChildren).toBe(false);
     expect(result.task.completedByChildren).toBe(false);
+  });
+});
+
+// #1144: the same taskStatus mapping as perspective_evaluate.js. Next,
+// DueSoon and Overdue are refinements of Available.
+describe("task_create.js — available from taskStatus", () => {
+  it.each([
+    ["Available", true],
+    ["Next", true],
+    ["DueSoon", true],
+    ["Overdue", true],
+    ["Blocked", false],
+    ["Completed", false],
+    ["Dropped", false],
+  ] as const)("%s reads available: %s", (status, available) => {
+    const env = buildEnv(TaskStatus[status]);
+    const result = runScript<{ task: { available: boolean; blocked: boolean } }>(
+      taskCreateScript,
+      env.globals,
+      { name: "Pack bags" },
+    );
+    expect(result.task.available).toBe(available);
+    expect(result.task.blocked).toBe(status === "Blocked");
   });
 });
