@@ -1094,6 +1094,81 @@ describe("JXA sandbox — task availability (#1133)", () => {
     expect(availabilityOf(underDropped).available).toBe(false);
   });
 
+  // OF 4's JXA reports blocked: true for any task with open children. The
+  // fakes set numberOfAvailableTasks the way live OF reports it.
+  describe("action groups", () => {
+    function group(overrides: Parameters<typeof fakeTask>[0]) {
+      return fakeTask({ id: () => "task_av", blocked: () => true, ...overrides });
+    }
+
+    it("reports a group with available children as available", () => {
+      const g = group({ numberOfTasks: () => 3, numberOfAvailableTasks: () => 2 });
+      expect(availabilityOf(g)).toEqual({ available: true, availabilityUnknown: undefined });
+    });
+
+    it("reports a group whose children are all blocked or deferred as unavailable", () => {
+      const g = group({ numberOfTasks: () => 2, numberOfAvailableTasks: () => 0 });
+      expect(availabilityOf(g)).toEqual({ available: false, availabilityUnknown: undefined });
+    });
+
+    it("reports a sequential group and exactly one of its children as available", () => {
+      const seq = group({
+        id: () => "task_seq",
+        sequential: () => true,
+        numberOfTasks: () => 3,
+        numberOfAvailableTasks: () => 1,
+      });
+      const first = fakeTask({ id: () => "task_first", parentTask: () => seq });
+      const second = fakeTask({
+        id: () => "task_second",
+        parentTask: () => seq,
+        blocked: () => true,
+      });
+      const third = fakeTask({
+        id: () => "task_third",
+        parentTask: () => seq,
+        blocked: () => true,
+      });
+      const result = runJxaScriptInSandbox<{ tasks: { id: string; available: boolean }[] }>(
+        taskGetManyScript,
+        { ids: ["task_seq", "task_first", "task_second", "task_third"] },
+        { tasks: [seq, first, second, third] },
+      );
+      const byId = Object.fromEntries(result.tasks.map((t) => [t.id, t.available]));
+      expect(byId).toEqual({
+        task_seq: true,
+        task_first: true,
+        task_second: false,
+        task_third: false,
+      });
+    });
+
+    it("still applies the defer and project checks to a group with available children", () => {
+      const deferred = group({
+        numberOfTasks: () => 2,
+        numberOfAvailableTasks: () => 1,
+        deferDate: future,
+      });
+      expect(availabilityOf(deferred).available).toBe(false);
+      const onHold = taskIn(fakeProject({ effectiveStatus: () => "on hold status" }), {
+        blocked: () => true,
+        numberOfTasks: () => 2,
+        numberOfAvailableTasks: () => 1,
+      });
+      expect(availabilityOf(onHold).available).toBe(false);
+    });
+
+    it("fails closed and flags when numberOfAvailableTasks throws on a blocked task", () => {
+      const g = group({ numberOfAvailableTasks: throwing("Can't convert types.") });
+      expect(availabilityOf(g)).toEqual({ available: false, availabilityUnknown: true });
+    });
+
+    it("does not read numberOfAvailableTasks for an unblocked task", () => {
+      const t = fakeTask({ id: () => "task_av", numberOfAvailableTasks: throwing() });
+      expect(availabilityOf(t)).toEqual({ available: true, availabilityUnknown: undefined });
+    });
+  });
+
   describe("an accessor that throws fails closed and is flagged", () => {
     const UNKNOWN = { available: false, availabilityUnknown: true };
 

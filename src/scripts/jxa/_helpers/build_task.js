@@ -236,7 +236,8 @@ function buildTask(task) {
 // from sdef-declared properties, following OmniFocus's own "Available"
 // semantics (the OmniJS transport reads OF's computed `taskStatus`):
 //
-//   available = not blocked
+//   available = not blocked (an action group counts as unblocked when it has
+//               an available child — see below)
 //             && not effectively completed / dropped (task or any ancestor)
 //             && effective defer date (own or inherited) is unset or not after now
 //             && the containing project, if any, has effective status "active"
@@ -246,6 +247,17 @@ function buildTask(task) {
 //
 // An inbox task has no containing project (sdef: "missing value"), so the
 // project leg doesn't apply to it.
+//
+// Action groups: OF 4's JXA reports `blocked: true` for any task with
+// open children, so `blocked()` alone would mark every action group
+// unavailable. When `blocked()` is true, read `numberOfAvailableTasks()`
+// (sdef: "available direct children"): more than zero means the group is
+// actionable through its children; zero means it is genuinely blocked (a
+// leaf has no children, so it reads zero too). This reproduces OF's own
+// `numberOfAvailableTasks()` for every project and action group in a live
+// read-only check (OF 4.8.x, #1141), including sequential groups (exactly
+// one available child). Note that OmniJS `taskStatus` reports such groups
+// as Blocked, so the OmniJS transport reads them as unavailable.
 //
 // Not covered: on-hold tags. OF can treat a task whose tag is on hold as
 // unavailable, but the sdef declares no tag status (it is a runtime extra,
@@ -266,6 +278,8 @@ function buildTask(task) {
 // `availabilityUnknown: true`. A fallback read is used only in the direction
 // it can prove:
 //   - `blocked()` throws → unknown. Nothing else reports sequential blocking.
+//   - `blocked()` is true and `numberOfAvailableTasks()` throws → unknown
+//     (can't tell a blocked leaf from an actionable group).
 //   - `effectivelyCompleted()` / `effectivelyDropped()` throw → the task's own
 //     `completed` / `dropped` (checked first) can prove "unavailable" but
 //     can't rule out a completed or dropped parent → unknown.
@@ -280,8 +294,16 @@ function deriveAvailability(task, own) {
   if (own.completed || own.dropped) return { available: false, unknown: false };
 
   // `blocked()` was already read by buildTask; reuse it to save an Apple Event.
-  if (own.blocked) return { available: false, unknown: false };
   let unknown = own.blockedReadFailed === true;
+  if (own.blocked) {
+    // An action group with open children reads blocked; it's actionable when
+    // at least one child is available. Only blocked tasks pay this read.
+    try {
+      if (!(task.numberOfAvailableTasks() > 0)) return { available: false, unknown: false };
+    } catch (_e) {
+      unknown = true;
+    }
+  }
   const now = Date.now();
 
   try {

@@ -141,6 +141,8 @@ export interface FakeTaskOverrides {
   effectiveDeferDate?: () => Date | null;
   blocked?: () => boolean;
   numberOfTasks?: () => number;
+  // build_task.js reads this only when blocked() is true (action groups).
+  numberOfAvailableTasks?: () => number;
   estimatedMinutes?: () => number | null;
   repetitionRule?: () => unknown;
   note?: () => string;
@@ -201,6 +203,7 @@ export function fakeTask(
     effectiveDeferDate:
       overrides.effectiveDeferDate ?? (() => (task.deferDate as () => Date | null)()),
     numberOfTasks: overrides.numberOfTasks ?? fn(0),
+    numberOfAvailableTasks: overrides.numberOfAvailableTasks ?? fn(0),
     // attachment_add.js pushes new attachments onto `task.fileAttachments`.
     // Honour custom callable overrides verbatim — only the default path
     // gets push, which is enough for the slice-7 tests.
