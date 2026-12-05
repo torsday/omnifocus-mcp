@@ -75,11 +75,13 @@ jobs:
         env:
           # The bench measures how long calls take; it does not enforce the
           # server's 30s / 45s transport timeouts. On the runner's live
-          # database some calls (tag_create, task_batch_create, task_search
-          # scope=all) exceeded those defaults, which turned the measurement
-          # into a crash (#1143). A call still over 3 minutes is a hang.
-          OMNIFOCUS_JXA_TIMEOUT_MS: "180000"
-          OMNIFOCUS_OMNIJS_TIMEOUT_MS: "180000"
+          # database some calls (tag_create, task_batch_create) exceeded
+          # those defaults, which turned the measurement into a crash
+          # (#1143). 2 minutes keeps a red run from holding the one shared
+          # runner for long: whole-database reads (task_list on the inbox,
+          # task_search scope=all) ran past even 3 minutes there.
+          OMNIFOCUS_JXA_TIMEOUT_MS: "120000"
+          OMNIFOCUS_OMNIJS_TIMEOUT_MS: "120000"
         run: |
           set +e
           pnpm bench:latency --snapshot-out "$RUNNER_TEMP/latency-snapshot.json" 2>&1 | tee "$RUNNER_TEMP/latency-bench.log"
@@ -104,7 +106,7 @@ jobs:
                 echo ""
                 echo "If this PR is meant to change latency (e.g. #882-class work), re-baseline from this run's \`latency-snapshot\` artifact or with \`pnpm bench:latency --update\`, and include the diff."
                 ;;
-              *) echo "❌ **The bench crashed (exit ${STATUS:-none}).** No timings were measured. See the log below." ;;
+              *) echo "❌ **The bench crashed or a workflow errored (exit ${STATUS:-none}).** Timings below cover only the workflows that finished; no snapshot was written." ;;
             esac
             echo ""
             echo "<details><summary>Bench output</summary>"
@@ -118,7 +120,7 @@ jobs:
           case "$STATUS" in
             0|2) exit 0 ;;
             *)
-              echo "::error title=Latency bench crashed::exit ${STATUS:-none}: the bench produced no timings. See the step log above."
+              echo "::error title=Latency bench crashed::exit ${STATUS:-none}: the bench crashed or a workflow errored. See the step log above."
               exit 1
               ;;
           esac

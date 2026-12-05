@@ -96,20 +96,24 @@ async function main(): Promise<void> {
   const spawns = await runAllWorkflows();
   const results = spawns.map((s) => s.result);
 
-  // Surface any worker-side errors before drift compare — a workflow that
-  // bombed mid-run produces unreliable numbers; fail loudly.
+  // A workflow that errored has no trustworthy rollup, but the ones that
+  // finished do: print their timings, then fail loudly on the rest. No
+  // snapshot or drift compare on a partial run.
   const failed = spawns.filter((s) => s.raw.error !== undefined);
+  for (const s of spawns) {
+    if (s.raw.error === undefined) printWorkflow(s.result);
+  }
   if (failed.length > 0) {
     // biome-ignore lint/suspicious/noConsole: intentional CLI output
-    console.error("\nworker errors:");
+    console.error(
+      `\nworker errors (${failed.length} of ${spawns.length} workflows; no snapshot written):`,
+    );
     for (const f of failed) {
       // biome-ignore lint/suspicious/noConsole: intentional CLI output
-      console.error(`  ${f.raw.workflow}: ${f.raw.error}`);
+      console.error(`  ${f.raw.workflow}: ${f.raw.error} (after ${f.raw.events.length} calls)`);
     }
     process.exit(EXIT_CRASH);
   }
-
-  for (const r of results) printWorkflow(r);
 
   const current = buildSnapshot(results);
   if (snapshotOut !== undefined) {

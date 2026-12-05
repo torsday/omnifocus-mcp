@@ -72,11 +72,15 @@ if a pre-existing object changes or a new one lacks the prefix.
 The harness does not delete what it creates. CI sweeps before and after
 every run (`if: always()`); after a local run, run `pnpm of:clean`.
 
-CI raises the transport timeouts for the bench to 3 minutes
+CI raises the transport timeouts for the bench to 2 minutes
 (`OMNIFOCUS_JXA_TIMEOUT_MS`, `OMNIFOCUS_OMNIJS_TIMEOUT_MS`): on the
 runner's live database some calls exceed the server's 30s / 45s
 defaults, and the bench is there to measure them, not to time them out.
 A call over the server default is itself a finding worth an issue.
+
+When a workflow errors, `pnpm bench:latency` still prints the timings of
+the workflows that finished, lists the failures, writes no snapshot,
+and exits `1`.
 
 Workflows still read the whole database (`task_list` on the inbox,
 `task_search`, `forecast_get`, the `flagged` perspective), so timings
