@@ -44,7 +44,7 @@
  * @see src/scripts/jxa/_helpers/build_task.js
  */
 // biome-ignore lint/suspicious/noExplicitAny: helper return is the projected domain shape — see file header.
-declare function buildTask(task: unknown): any;
+declare function buildTask(task: unknown, options?: { availability?: boolean }): any;
 
 /**
  * Derive `available` (and the `availabilityUnknown` fail-closed flag) from
@@ -60,9 +60,19 @@ declare function deriveAvailability(
     blockedReadFailed: boolean;
     deferDate: string | null;
     project: unknown;
+    projectId: string | null;
     projectReadFailed: boolean;
   },
 ): { available: boolean; unknown: boolean };
+
+/**
+ * Read a project's effective status, cached per project for the script run
+ * (#1142). Spliced alongside `buildTask` via `// @inline _helpers/build_task.js`.
+ */
+declare function readProjectStatus(
+  project: unknown,
+  projectId: string | null,
+): { status: string | null; fromEffective: boolean };
 
 /**
  * Build the repetition sub-object of a Task (rrule + anchor +

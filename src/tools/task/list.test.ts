@@ -7,7 +7,7 @@
  * in `taskService.test.ts` and is not duplicated here.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { InMemoryAdapter } from "../../adapter/inMemory/InMemoryAdapter.js";
 import { OmniFocusLruCache } from "../../cache/lruCache.js";
 import type { ResponseMeta } from "../../envelope/index.js";
@@ -337,6 +337,30 @@ describe("handleTaskList — field projection", () => {
     const result = await handleTaskList({ flagged: true, fields: [] }, ctx);
     const task = result.data.tasks[0] as unknown as Record<string, unknown>;
     expect(Object.keys(task)).toEqual(["id"]);
+  });
+
+  describe("skips availability when the projection drops it (#1142)", () => {
+    async function serviceInputFor(fields: string[] | undefined) {
+      const { ctx, adapter } = makeCtx();
+      await adapter.createTask({ name: "t", flagged: true });
+      const spy = vi.spyOn(ctx.taskService, "list");
+      await handleTaskList({ flagged: true, ...(fields !== undefined ? { fields } : {}) }, ctx);
+      return spy.mock.calls[0]?.[0];
+    }
+
+    it.each([[["name"]], [[]], [["name", "phantom"]]])(
+      "fields %j asks the service not to compute availability",
+      async (fields) => {
+        expect(await serviceInputFor(fields)).toMatchObject({ computeAvailability: false });
+      },
+    );
+
+    it.each([[undefined], [["available"]], [["availabilityUnknown"]], [["name", "available"]]])(
+      "fields %j leaves availability on",
+      async (fields) => {
+        expect(await serviceInputFor(fields)).not.toHaveProperty("computeAvailability");
+      },
+    );
   });
 
   it("emits WARN_UNKNOWN_FIELDS for unrecognized names but proceeds with the valid subset", async () => {

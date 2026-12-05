@@ -117,6 +117,7 @@ import type {
   ForecastInput,
   ForecastResult,
   ListAttachmentsInput,
+  ListTasksOptions,
   OmniFocusAdapter,
   RemoveAttachmentInput,
   SaveAttachmentInput,
@@ -228,7 +229,7 @@ export class JxaTransport implements OmniFocusAdapter {
 
   // -- Tasks (wired) --------------------------------------------------------
 
-  async listTasks(filter: TaskFilter): Promise<Task[]> {
+  async listTasks(filter: TaskFilter, options: ListTasksOptions = {}): Promise<Task[]> {
     const result = await runJxaScript<{ tasks: Task[] }>(
       taskListScript,
       {
@@ -244,6 +245,7 @@ export class JxaTransport implements OmniFocusAdapter {
         dueAfter: filter.dueAfter ?? null,
         deferredBefore: filter.deferredBefore ?? null,
         deferredAfter: filter.deferredAfter ?? null,
+        skipAvailability: options.computeAvailability === false,
       },
       { ...this.runOpts, scriptName: "task_list" },
     );

@@ -224,13 +224,22 @@ export interface ToolContext {
  */
 export async function handleTaskList(input: TaskListToolInput, ctx: ToolContext) {
   const { notePreviewChars: rawPreviewChars, verbose, fields, maxOutputBytes, ...rest } = input;
-  const serviceInput = rest as TaskListInput;
-  const result = await ctx.taskService.list(serviceInput);
-  const previewChars = resolveNotePreviewChars(rawPreviewChars);
 
   const projection =
     fields !== undefined ? validateFields(fields, TASK_FIELD_NAMES_SET) : undefined;
   const projectFields = projection?.valid;
+
+  // A projection that drops both availability fields lets the transport skip
+  // the per-task availability reads (#1142). The cursor ignores this, so the
+  // byte-cap cursor below can reuse `serviceInput` unchanged.
+  const serviceInput: TaskListInput = {
+    ...(rest as TaskListInput),
+    ...(projectFields !== undefined && !projectsAvailability(projectFields)
+      ? { computeAvailability: false }
+      : {}),
+  };
+  const result = await ctx.taskService.list(serviceInput);
+  const previewChars = resolveNotePreviewChars(rawPreviewChars);
   const fieldWarnings =
     projection !== undefined && projection.unknown.length > 0
       ? [warnUnknownFields([...projection.unknown], TASK_FIELD_NAMES)]
@@ -275,6 +284,11 @@ export async function handleTaskList(input: TaskListToolInput, ctx: ToolContext)
       : {}),
   });
   return ok({ tasks: cap.items }, meta, pagination);
+}
+
+/** True when a `fields` projection keeps `available` or `availabilityUnknown`. */
+function projectsAvailability(fields: readonly string[]): boolean {
+  return fields.includes("available") || fields.includes("availabilityUnknown");
 }
 
 // ---------------------------------------------------------------------------

@@ -12,9 +12,15 @@
  *   flagged?: boolean|null, available?: boolean|null, blocked?: boolean|null,
  *   completed?: boolean|null, completedSince?: string|null,
  *   dueBefore?: string|null, dueAfter?: string|null,
- *   deferredBefore?: string|null, deferredAfter?: string|null
+ *   deferredBefore?: string|null, deferredAfter?: string|null,
+ *   skipAvailability?: boolean
  * }
  * Returns JSON: { tasks: Task[] }
+ *
+ * `skipAvailability: true` (#1142) skips the availability accessors when the
+ * caller's response won't carry `available`; each task then reads
+ * `available: false, availabilityUnknown: true`. An `available` filter needs
+ * the real value, so it overrides the skip.
  *
  * Performance: when no source-narrowing branch applies (`projectId` /
  * `tagId` / `parentId` / `inbox`), the no-filter branch pushes the
@@ -125,10 +131,13 @@ function run(argv) {
     }
   }
 
+  const filtersOnAvailable = args.available !== null && args.available !== undefined;
+  const buildOptions = { availability: !(args.skipAvailability === true && !filtersOnAvailable) };
+
   const result = [];
   for (let i = 0; i < tasks.length; i++) {
     const t = tasks[i];
-    const built = buildTask(t);
+    const built = buildTask(t, buildOptions);
 
     if (args.tagId !== null && args.tagId !== undefined) {
       if (!built.tagIds.includes(args.tagId)) continue;

@@ -51,6 +51,7 @@ import type {
   CreateProjectInput,
   CreateTagInput,
   CreateTaskInput,
+  ListTasksOptions,
   OmniFocusAdapter,
   SyncStatus,
   TaskFilter,
@@ -271,8 +272,8 @@ export class TransportRouter implements OmniFocusAdapter {
 
   // -- Tasks ----------------------------------------------------------------
 
-  listTasks(filter: TaskFilter): Promise<Task[]> {
-    return this.pick("listTasks").listTasks(filter);
+  listTasks(filter: TaskFilter, options?: ListTasksOptions): Promise<Task[]> {
+    return this.pick("listTasks").listTasks(filter, options);
   }
   getTask(id: TaskId): Promise<Task> {
     return this.pick("getTask").getTask(id);

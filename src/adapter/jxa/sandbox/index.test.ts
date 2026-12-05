@@ -14,7 +14,7 @@
  *   - #515 — null-filter on tag list (covered by tag_list filter tests)
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import appLaunchScript from "../../../scripts/jxa/app_launch.js";
 import attachmentAddScript from "../../../scripts/jxa/attachment_add.js";
 import attachmentListScript from "../../../scripts/jxa/attachment_list.js";
@@ -1268,6 +1268,105 @@ describe("JXA sandbox — task availability (#1133)", () => {
     );
     const byId = Object.fromEntries(result.flagged.map((t) => [t.id, t.available]));
     expect(byId).toEqual({ task_flag_ready: true, task_flag_deferred: false });
+  });
+
+  // #1142: per-run project status cache and the skip-availability path.
+  describe("cost (#1142)", () => {
+    type Listed = { id: string; available: boolean; availabilityUnknown?: boolean };
+
+    function listTasks(args: Record<string, unknown>, tasks: unknown[]): Listed[] {
+      return runJxaScriptInSandbox<{ tasks: Listed[] }>(taskListScript, args, { tasks }).tasks;
+    }
+
+    it("reads each project's effectiveStatus once per script run", () => {
+      const statusA = vi.fn(() => "active status");
+      const statusB = vi.fn(() => "on hold status");
+      const a = fakeProject({ id: () => "proj_a", effectiveStatus: statusA });
+      const b = fakeProject({ id: () => "proj_b", effectiveStatus: statusB });
+      const tasks = [
+        fakeTask({ id: () => "a1", containingProject: () => a }),
+        fakeTask({ id: () => "a2", containingProject: () => a }),
+        fakeTask({ id: () => "a3", containingProject: () => a }),
+        fakeTask({ id: () => "b1", containingProject: () => b }),
+        fakeTask({ id: () => "b2", containingProject: () => b }),
+      ];
+
+      const listed = listTasks({}, tasks);
+
+      expect(Object.fromEntries(listed.map((t) => [t.id, t.available]))).toEqual({
+        a1: true,
+        a2: true,
+        a3: true,
+        b1: false,
+        b2: false,
+      });
+      expect(statusA).toHaveBeenCalledTimes(1);
+      expect(statusB).toHaveBeenCalledTimes(1);
+
+      // A new run starts with an empty cache: a status change between calls shows.
+      listTasks({}, tasks);
+      expect(statusA).toHaveBeenCalledTimes(2);
+    });
+
+    it("caches the status() fallback with the effectiveStatus throw", () => {
+      const effective = vi.fn(throwing());
+      const status = vi.fn(() => "on hold status");
+      const p = fakeProject({ id: () => "proj_f", effectiveStatus: effective, status });
+      const tasks = [
+        fakeTask({ id: () => "f1", containingProject: () => p }),
+        fakeTask({ id: () => "f2", containingProject: () => p }),
+      ];
+
+      const listed = listTasks({}, tasks);
+
+      expect(listed.map((t) => t.available)).toEqual([false, false]);
+      expect(effective).toHaveBeenCalledTimes(1);
+      expect(status).toHaveBeenCalledTimes(1);
+    });
+
+    it("skipAvailability reads none of the availability accessors", () => {
+      const reads = {
+        numberOfAvailableTasks: vi.fn(() => 1),
+        effectivelyCompleted: vi.fn(() => false),
+        effectivelyDropped: vi.fn(() => false),
+        effectiveDeferDate: vi.fn(() => null),
+        inInbox: vi.fn(() => false),
+      };
+      const projectStatus = vi.fn(() => "active status");
+      const p = fakeProject({ effectiveStatus: projectStatus, status: projectStatus });
+      const t = fakeTask({
+        id: () => "skip",
+        blocked: () => true,
+        containingProject: () => p,
+        ...reads,
+      });
+
+      const listed = runJxaScriptInSandbox<{ tasks: (Listed & { blocked: boolean })[] }>(
+        taskListScript,
+        { skipAvailability: true },
+        { tasks: [t] },
+      ).tasks;
+
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toMatchObject({
+        available: false,
+        availabilityUnknown: true,
+        blocked: true,
+      });
+      for (const read of [...Object.values(reads), projectStatus]) {
+        expect(read).not.toHaveBeenCalled();
+      }
+    });
+
+    it("an available filter overrides skipAvailability", () => {
+      const ready = fakeTask({ id: () => "ready" });
+      const deferred = fakeTask({ id: () => "deferred", deferDate: future });
+
+      const listed = listTasks({ skipAvailability: true, available: true }, [ready, deferred]);
+
+      expect(listed).toEqual([expect.objectContaining({ id: "ready", available: true })]);
+      expect(listed[0]?.availabilityUnknown).toBeUndefined();
+    });
   });
 });
 
