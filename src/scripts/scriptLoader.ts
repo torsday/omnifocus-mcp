@@ -30,6 +30,7 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { OnLoadArgs, OnLoadResult, Plugin, PluginBuild } from "esbuild";
 
 /** Matches any path that resolves under `src/scripts/`. */
@@ -54,7 +55,7 @@ export function expandInlineDirectives(source: string, baseDir: string): string 
 }
 
 /** Read a script file and wrap its contents as a default string export. */
-function scriptAsDefaultExport(path: string): string {
+export function scriptAsDefaultExport(path: string): string {
   const source = readFileSync(path, "utf8");
   const expanded = expandInlineDirectives(source, dirname(path));
   return `export default ${JSON.stringify(expanded)};`;
@@ -100,6 +101,42 @@ export function scriptInlinerVitePlugin(): {
       const cleanId = id.split("?", 1)[0] ?? id;
       if (!SCRIPTS_RE.test(cleanId)) return null;
       return scriptAsDefaultExport(resolve(cleanId));
+    },
+  };
+}
+
+/** Result shape of a Node `module.registerHooks` load hook (the subset used here). */
+interface NodeLoadResult {
+  format?: string | null | undefined;
+  source?: string | ArrayBuffer | NodeJS.TypedArray | undefined;
+  shortCircuit?: boolean | undefined;
+}
+
+/**
+ * Node module-hook equivalent of {@link scriptInlinerPlugin}, for code that
+ * runs under plain `node --import tsx` rather than the tsup bundle or vitest.
+ * The latency bench workers are the case (#1143): without this, importing
+ * `JxaTransport` fails with "does not provide an export named 'default'".
+ *
+ * Register it with `module.registerHooks(scriptInlinerNodeHooks())` before
+ * any adapter module loads; see `tests/benchmark/latency/registerScriptLoader.ts`.
+ */
+export function scriptInlinerNodeHooks(): {
+  load(
+    url: string,
+    context: unknown,
+    nextLoad: (url: string, context?: unknown) => NodeLoadResult,
+  ): NodeLoadResult;
+} {
+  return {
+    load(url, context, nextLoad) {
+      if (url.startsWith("file:")) {
+        const path = fileURLToPath(url);
+        if (SCRIPTS_RE.test(path)) {
+          return { format: "module", source: scriptAsDefaultExport(path), shortCircuit: true };
+        }
+      }
+      return nextLoad(url, context);
     },
   };
 }

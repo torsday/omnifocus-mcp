@@ -17,6 +17,20 @@ import { WORKFLOWS } from "./workflows.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WORKER_PATH = resolve(HERE, "worker.ts");
 
+/**
+ * Node flags every worker starts with: `tsx` for TypeScript, then the script
+ * inliner so `src/scripts/**\/*.js` imports resolve to source strings the way
+ * they do in the tsup bundle and under vitest. Without the second preload the
+ * worker dies on its first `JxaTransport` import with "does not provide an
+ * export named 'default'" (#1143).
+ */
+export const WORKER_NODE_ARGS: readonly string[] = [
+  "--import",
+  "tsx",
+  "--import",
+  resolve(HERE, "registerScriptLoader.ts"),
+];
+
 export interface WorkerSpawn {
   /** Pre-aggregation worker payload (raw events + workflow timing). */
   raw: WorkerOutput;
@@ -31,10 +45,10 @@ export interface WorkerSpawn {
  */
 export type WorkerLauncher = (workflow: string) => Promise<WorkerOutput>;
 
-/** Production launcher: `tsx <worker.ts> --workflow <name>`. */
+/** Production launcher: `node <WORKER_NODE_ARGS> <worker.ts> --workflow <name>`. */
 export const defaultWorkerLauncher: WorkerLauncher = (workflow) =>
   new Promise<WorkerOutput>((resolveOut, rejectOut) => {
-    const child = spawn("node", ["--import", "tsx", WORKER_PATH, "--workflow", workflow], {
+    const child = spawn("node", [...WORKER_NODE_ARGS, WORKER_PATH, "--workflow", workflow], {
       // Inherit env so the worker sees the user's OMNIFOCUS_* config.
       env: process.env,
       stdio: ["ignore", "pipe", "pipe"],

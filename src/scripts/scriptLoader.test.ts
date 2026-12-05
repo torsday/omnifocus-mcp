@@ -1,8 +1,13 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { expandInlineDirectives, scriptInlinerPlugin } from "./scriptLoader.js";
+import {
+  expandInlineDirectives,
+  scriptInlinerNodeHooks,
+  scriptInlinerPlugin,
+} from "./scriptLoader.js";
 
 /**
  * Simulates what esbuild calls when it encounters a matching import.
@@ -217,5 +222,25 @@ describe("scriptInlinerPlugin × @inline integration", () => {
     expect(decoded).toContain("function buildTask(t) { return t.id(); }");
     expect(decoded).toContain("function run(argv) { return buildTask(argv[0]); }");
     expect(decoded).not.toContain("// @inline");
+  });
+});
+
+describe("scriptInlinerNodeHooks (#1143)", () => {
+  const next = () => ({ format: "module", source: "NEXT", shortCircuit: false });
+
+  it("loads a src/scripts/**/*.js file as a default string export", () => {
+    const path = resolve("src/scripts/jxa/ping.js");
+    const result = scriptInlinerNodeHooks().load(pathToFileURL(path).href, {}, next);
+    expect(result.format).toBe("module");
+    expect(result.shortCircuit).toBe(true);
+    const match = String(result.source).match(/^export default ([\s\S]+);$/);
+    expect(JSON.parse((match as RegExpMatchArray)[1] as string)).toBe(readFileSync(path, "utf8"));
+  });
+
+  it("passes every other module to the next hook", () => {
+    const hooks = scriptInlinerNodeHooks();
+    const other = pathToFileURL(resolve("src/scripts/scriptLoader.ts")).href;
+    expect(hooks.load(other, {}, next).source).toBe("NEXT");
+    expect(hooks.load("node:fs", {}, next).source).toBe("NEXT");
   });
 });
