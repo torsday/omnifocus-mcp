@@ -97,6 +97,8 @@ A live test runs against the live database on the runner, so it must:
 - delete what it creates in `afterAll` / `finally`;
 - leave database-wide state alone. A test that must change it (the forecast tag, for one) takes a second opt-in on top of `OMNIFOCUS_INTEGRATION=1`, as `tests/integration/OmniJsTransport.forecast-tag.test.ts` does with `OMNIFOCUS_INTEGRATION_SETTINGS=1`, because the sweep cannot restore it.
 
+A live test that fails against the runner and can't be fixed in the same PR goes into quarantine rather than out of `tests/integration/`: `quarantineTest` for a single test, or `describe.skipIf(!RUN_QUARANTINED_LIVE_SUITE)` for a live-only suite whose tests share fixtures (`tests/lib/quarantine.ts`; process in [`docs/design/testing-and-ci.md`](./docs/design/testing-and-ci.md)). `pnpm test:integration:quarantine` runs them.
+
 Tests that need something the runner lacks (`tests/integration/calendarBridge.test.ts` needs the Swift bridge built and Calendar access) keep their own opt-in env var and are collected but skipped in CI.
 
 ## Token-cost regression gate

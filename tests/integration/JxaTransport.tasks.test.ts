@@ -10,8 +10,16 @@
  * integration job) sweeps what it left. Moved here from `src/` in #1145; the
  * old `__mcp_test_*` names were invisible to that sweep.
  *
+ * The task suite below is **quarantined (#1145)**; the #716 tag-persistence
+ * suite passed and still gates. The first CI run after the move failed these
+ * against the runner's live OmniFocus, and the failures tripped the transport
+ * circuit for the suites after them:
+ * - moveTask: `ScriptError` from `task_move`.
+ * - listTasks / deleteTask: `task_list` over the whole live database times out
+ *   (reported as OFBusy).
+ *
  * Run with:
- *   OMNIFOCUS_INTEGRATION=1 pnpm test:integration
+ *   OMNIFOCUS_INTEGRATION=1 OMNIFOCUS_QUARANTINE=1 pnpm vitest run --no-file-parallelism tests/integration/JxaTransport.tasks.test.ts
  *
  * @see src/adapter/jxa/JxaTransport.tasks.test.ts — unit tests (no OF required)
  */
@@ -19,10 +27,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { JxaTransport } from "../../src/adapter/jxa/JxaTransport.js";
 import type { ProjectId, TagId, TaskId } from "../../src/domain/ids.js";
+import { RUN_QUARANTINED_LIVE_SUITE } from "../lib/quarantine.js";
 
 const INTEGRATION = process.env.OMNIFOCUS_INTEGRATION === "1";
 
-describe.skipIf(!INTEGRATION)("JxaTransport — task integration", () => {
+describe.skipIf(!RUN_QUARANTINED_LIVE_SUITE)("JxaTransport — task integration [quarantine]", () => {
   const t = new JxaTransport();
   let createdTaskId: TaskId;
 

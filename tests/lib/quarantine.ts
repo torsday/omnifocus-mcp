@@ -70,3 +70,17 @@ export function quarantineTest(
   // Unit tier OR explicit quarantine run — execute the test.
   test(suffixed, fn, timeout);
 }
+
+/**
+ * Gate for a whole **live-only** suite (no unit-tier mount) that fails
+ * against live OmniFocus. Per-test {@link quarantineTest} doesn't fit such
+ * suites: their tests share `beforeAll` fixtures, so the hooks would still
+ * write to the live database and still trip the transport circuit for the
+ * suites after them. Use as
+ * `describe.skipIf(!RUN_QUARANTINED_LIVE_SUITE)("… [quarantine]", …)`:
+ * skipped in `pnpm test:integration` (and in `pnpm test`), run by
+ * `pnpm test:integration:quarantine`.
+ *
+ * @see #1145 — the suites moved out of `src/` that first used it
+ */
+export const RUN_QUARANTINED_LIVE_SUITE = INTEGRATION_MODE && QUARANTINE_MODE;
