@@ -4,13 +4,23 @@
  * Runs every workflow (each in its own worker process), prints a
  * markdown table per workflow plus an overall summary, then either
  * compares against the checked-in baseline (default) or rewrites it
- * (`--update`). Exits non-zero on drift ≥ `DRIFT_FAIL_PCT`.
+ * (`--update`).
+ *
+ * Exit codes are distinct so CI can tell a measurement from a crash (#1143):
+ *
+ * - `0` — every workflow ran, no drift ≥ `DRIFT_FAIL_PCT`;
+ * - `1` — the bench crashed or a workflow errored: no trustworthy timings;
+ * - `2` — every workflow ran and drift ≥ `DRIFT_FAIL_PCT` was found.
+ *
+ * `--snapshot-out <path>` also writes this run's snapshot to `<path>`, so a
+ * CI run can be downloaded and committed as the baseline.
  *
  * **Requires** OmniFocus to be running locally — the workers spawn
  * `osascript` against the user's database. See the suite's README for
  * the cleanup caveat.
  */
 
+import { writeFileSync } from "node:fs";
 import { runAllWorkflows } from "./runBench.js";
 import {
   buildSnapshot,
@@ -22,6 +32,22 @@ import {
   writeSnapshot,
 } from "./snapshot.js";
 import type { WorkflowLatency } from "./types.js";
+
+/** The bench crashed or a workflow errored — no trustworthy timings. */
+const EXIT_CRASH = 1;
+/** Every workflow ran, and at least one tracked field drifted. */
+const EXIT_DRIFT = 2;
+
+/** Value of `--name <value>`, or undefined when the flag is absent. */
+function flagValue(argv: readonly string[], name: string): string | undefined {
+  const idx = argv.indexOf(name);
+  if (idx < 0) return undefined;
+  const value = argv[idx + 1];
+  if (value === undefined || value.startsWith("--")) {
+    throw new Error(`${name} needs a value`);
+  }
+  return value;
+}
 
 function pad(label: string, w: number): string {
   return label.length >= w ? label : `${label}${" ".repeat(w - label.length)}`;
@@ -63,7 +89,9 @@ function printWorkflow(wf: WorkflowLatency): void {
 }
 
 async function main(): Promise<void> {
-  const update = process.argv.includes("--update");
+  const argv = process.argv.slice(2);
+  const update = argv.includes("--update");
+  const snapshotOut = flagValue(argv, "--snapshot-out");
 
   const spawns = await runAllWorkflows();
   const results = spawns.map((s) => s.result);
@@ -78,12 +106,17 @@ async function main(): Promise<void> {
       // biome-ignore lint/suspicious/noConsole: intentional CLI output
       console.error(`  ${f.raw.workflow}: ${f.raw.error}`);
     }
-    process.exit(1);
+    process.exit(EXIT_CRASH);
   }
 
   for (const r of results) printWorkflow(r);
 
   const current = buildSnapshot(results);
+  if (snapshotOut !== undefined) {
+    writeFileSync(snapshotOut, `${JSON.stringify(current, null, 2)}\n`, "utf8");
+    // biome-ignore lint/suspicious/noConsole: intentional CLI output
+    console.log(`\nthis run's snapshot: ${snapshotOut}`);
+  }
 
   if (update) {
     writeSnapshot(current);
@@ -98,13 +131,13 @@ async function main(): Promise<void> {
     console.error(
       `\nno baseline snapshot at ${SNAPSHOT_PATH} — run \`pnpm bench:latency --update\` to create one`,
     );
-    process.exit(1);
+    process.exit(EXIT_CRASH);
   }
   const drift = diffSnapshots(baseline, current);
   if (drift.length > 0) {
     // biome-ignore lint/suspicious/noConsole: intentional CLI output
     console.error(`\ndrift ≥ ${DRIFT_FAIL_PCT}%:\n${formatDrift(drift)}`);
-    process.exit(1);
+    process.exit(EXIT_DRIFT);
   }
   // biome-ignore lint/suspicious/noConsole: intentional CLI output
   console.log(`\nno drift ≥ ${DRIFT_FAIL_PCT}% — baseline holds`);
@@ -113,5 +146,5 @@ async function main(): Promise<void> {
 main().catch((err) => {
   // biome-ignore lint/suspicious/noConsole: intentional CLI error
   console.error(err);
-  process.exit(1);
+  process.exit(EXIT_CRASH);
 });

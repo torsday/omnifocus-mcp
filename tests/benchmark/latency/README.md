@@ -51,13 +51,30 @@ or pollute the user's OF database when driven through real JXA.
 ## Side effects — read this before running
 
 Unlike token-cost (hermetic `InMemoryAdapter`), the latency bench
-drives **real** OmniFocus. Every workflow creates real entities (tags,
-tasks, projects). The harness does **not** clean up after itself in
-this initial cut (follow-up issue: automatic cleanup). For local
-runs, expect debris with names like `Triage candidate NN — capture
-from inbox`, `Q3 Migration — strategy phase`, the `@actionable` tag,
-etc. CI uses the `mac-local` runner against a dedicated OmniFocus
-profile, so debris stays out of anyone's working database.
+drives **real** OmniFocus, and in CI that is the live database on the
+self-hosted `macos-omnifocus` runner (the one the integration suite
+uses). The token-cost workflows were written for an in-memory database,
+so the bench runs them behind a fixture guard
+([`fixtureGuard.ts`](./fixtureGuard.ts)) at the adapter seam:
+
+- everything a workflow creates (tasks, projects, tags, folders) is
+  named with the `mcp-fixture:bench ` prefix, which
+  `scripts/clean-integration-db.js` (`pnpm of:clean`) sweeps;
+- `weekly-review` only sees, and so only marks reviewed, projects with
+  that prefix. Without the guard it would mark every real project due
+  for review as reviewed.
+
+The transport calls are unchanged, so the timings are the real ones.
+[`fixtureGuard.test.ts`](./fixtureGuard.test.ts) runs every registered
+workflow through the guard against a seeded in-memory database and fails
+if a pre-existing object changes or a new one lacks the prefix.
+
+The harness does not delete what it creates. CI sweeps before and after
+every run (`if: always()`); after a local run, run `pnpm of:clean`.
+
+Workflows still read the whole database (`task_list` on the inbox,
+`task_search`, `forecast_get`, the `flagged` perspective), so timings
+depend on how much the runner's database holds.
 
 ## Running
 
@@ -68,9 +85,21 @@ pnpm bench:latency
 # Re-baseline (writes __snapshots__/baseline.json).
 pnpm bench:latency --update
 
-# CI-style via vitest, gated on OMNIFOCUS_LATENCY_BENCH=1.
+# Also write this run's snapshot somewhere (CI uploads it as an artifact).
+pnpm bench:latency --snapshot-out /tmp/latency-snapshot.json
+
+# Via vitest, gated on OMNIFOCUS_LATENCY_BENCH=1.
 pnpm test:bench:latency
 ```
+
+`pnpm bench:latency` exits `0` when the baseline holds, `2` on drift, and
+`1` when the bench crashed or a workflow errored. CI keeps the three
+apart: drift is advisory, a crash fails the job.
+
+Workers run as `node --import tsx --import ./registerScriptLoader.ts
+worker.ts`. The second preload makes `src/scripts/**/*.js` imports
+evaluate to the script source string, as the tsup bundle and vitest do;
+without it every worker dies on its first `JxaTransport` import (#1143).
 
 The vitest entry is gated on `OMNIFOCUS_LATENCY_BENCH=1` so it stays
 out of the default `pnpm test` matrix. Total wall-time is several
@@ -110,17 +139,34 @@ regression and must be investigated before merge.
 
 ## CI promotion path
 
-The benchmark currently runs as a **non-required** check at
+The benchmark runs as a **non-required** check at
 [`.github/workflows/latency-bench.yml`](../../../.github/workflows/latency-bench.yml).
+A crash fails the job (red), drift does not (🟡 in the job summary).
 
-Promote to required once:
+It stays non-required for now (decided in #1143) because:
+
+1. **No baseline has held yet.** The bench crashed on every run from
+   #941 until #1143, so the baseline has never been checked against a
+   week of real runs.
+2. **The paths filter.** The workflow runs only when `src/**`, the bench
+   or the lockfile changes. A required check that never reports blocks
+   every other PR, the trap `meta-lint.yml` documents for #703 and #709.
+3. **One runner, shared.** `mac-local` is the maintainer's own Mac and
+   also runs the integration suite. If it is offline, a required bench
+   blocks every merge; the integration suite solved that with an
+   always-reporting `integration-gate` on a hosted runner, and still
+   soft-fails on PRs (#932).
+
+Promote once:
 
 1. The baseline has held for one week of unrelated PR traffic without
-   spurious failures.
+   spurious drift.
 2. Re-baselining cadence under #882-class work stabilizes.
+3. An always-reporting gate job exists, as for `integration-gate`, so the
+   required check reports on every PR and when the runner is offline.
 
-Promotion is a one-line edit to the repo's branch protection settings;
-no code change here.
+Promotion is then a branch-protection change by the repo owner (add the
+gate's check name to the required contexts on `main`).
 
 ## Adding a new fixture
 
