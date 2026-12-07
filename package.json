@@ -113,7 +113,7 @@
     "fast-check": "^4.9.0",
     "knip": "^6",
     "simple-git-hooks": "^2.14.0",
-    "tsup": "^8.0.0",
+    "tsup": "^9.0.0",
     "tsx": "^4.23.12",
     "typescript": "^6.0.3",
     "vite": "^8",
