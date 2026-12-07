@@ -107,7 +107,7 @@
     "@stryker-mutator/core": "^9.6.1",
     "@stryker-mutator/typescript-checker": "^9.6.1",
     "@stryker-mutator/vitest-runner": "^9.6.1",
-    "@types/node": "^25.9.1",
+    "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^4.1.11",
     "esbuild": "0.28.2",
     "fast-check": "^4.9.0",
