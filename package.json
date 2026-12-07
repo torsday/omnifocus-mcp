@@ -115,7 +115,7 @@
     "simple-git-hooks": "^2.14.0",
     "tsup": "^8.0.0",
     "tsx": "^4.23.12",
-    "typescript": "^6.0.3",
+    "typescript": "^7.0.2",
     "vite": "^8",
     "vitest": "^4.1.11"
   },
